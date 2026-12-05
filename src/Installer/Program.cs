@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -18,6 +19,8 @@ namespace ZapretAppPff.Installer
         private static int Main(string[] args)
         {
             var relaunchOnFailure = false;
+            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            var root = Path.Combine(programFiles, Product);
             try
             {
                 if (!Environment.Is64BitOperatingSystem)
@@ -27,6 +30,8 @@ namespace ZapretAppPff.Installer
                 {
                     if (args.Length < 2 || args[0] != "--wait-pid" || !int.TryParse(args[1], out var pid) || pid <= 0)
                         throw new InvalidOperationException("Некорректные параметры обновления.");
+                    // Older app versions launch the setup from the directory it must replace.
+                    Directory.SetCurrentDirectory(programFiles);
                     Process previous;
                     try { previous = Process.GetProcessById(pid); }
                     catch (ArgumentException) { previous = null; }
@@ -36,7 +41,6 @@ namespace ZapretAppPff.Installer
                     relaunchOnFailure = true;
                 }
 
-                var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Product);
                 using (var mutex = new Mutex(false, InstallationRegistration.SetupMutex))
                 {
                     try
@@ -76,13 +80,15 @@ namespace ZapretAppPff.Installer
             }
             catch (Exception ex)
             {
+                if (relaunchOnFailure)
+                    LogUpdateFailure(root, ex);
                 MessageBox.Show("Не удалось установить или запустить приложение.\n\n" + ex.Message,
                     Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 if (relaunchOnFailure)
                 {
                     try
                     {
-                        var app = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Product, "app");
+                        var app = Path.Combine(root, "app");
                         using (Process.Start(new ProcessStartInfo(Path.Combine(app, Product + ".exe"))
                         {
                             WorkingDirectory = app,
@@ -94,6 +100,22 @@ namespace ZapretAppPff.Installer
                 }
                 return 1;
             }
+        }
+
+        private static void LogUpdateFailure(string root, Exception error)
+        {
+            try
+            {
+                using (var identity = WindowsIdentity.GetCurrent())
+                {
+                    var data = Path.Combine(root, "data", identity.User.Value);
+                    Directory.CreateDirectory(data);
+                    File.AppendAllText(Path.Combine(data, "pilot.log"),
+                        "[" + DateTimeOffset.Now.ToString("O") + "] Setup: " + error + Environment.NewLine);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         private static string RelaunchArguments(string[] args)

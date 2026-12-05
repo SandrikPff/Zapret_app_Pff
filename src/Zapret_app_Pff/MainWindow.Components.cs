@@ -160,6 +160,7 @@ public partial class MainWindow
             CommitAccent();
             LocalFiles.WriteJson(ReceiptPath, new UpdateReceipt(asset.Tag, name));
             var setup = WindowsTools.Hidden(destination, "--wait-pid", Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            setup.WorkingDirectory = UpdateDirectory;
             if (!IsVisible)
                 setup.ArgumentList.Add("--tray");
             if (_engine.IsRunning || _autoConnectPending)
