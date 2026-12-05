@@ -38,7 +38,7 @@ public partial class MainWindow
 #endif
     }
 
-    private async Task InitializeComponentsAsync(CancellationToken token)
+    private async Task InitializeAppUpdateAsync(CancellationToken token)
     {
         if (LocalFiles.ReadJson<UpdateReceipt>(ReceiptPath) is { } receipt &&
             Guid.TryParseExact(Path.GetFileNameWithoutExtension(receipt.File), "N", out _) &&
@@ -57,15 +57,20 @@ public partial class MainWindow
                     $"Доступна версия {receipt.Tag}. Сейчас установлена {AppVersion}.",
                     () => AfterActivityAsync(ct => CheckAppAsync(true, ct)));
             }
-            try
-            {
-                File.Delete(Path.Combine(UpdateDirectory, receipt.File));
-                File.Delete(ReceiptPath);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            TryDeleteUpdateFile(ReceiptPath);
         }
+        if (Directory.Exists(UpdateDirectory))
+        {
+            foreach (var file in Directory.EnumerateFiles(UpdateDirectory, "*.exe"))
+                if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out _))
+                    TryDeleteUpdateFile(file);
+        }
+        try { await CheckAppAsync(false, token); }
+        catch (Exception ex) when (!token.IsCancellationRequested) { _windows.Log($"Zapret_app_Pff: {ex}"); }
+    }
 
+    private async Task InitializeProxyAsync(CancellationToken token)
+    {
         if (_proxy.Installed is not null || _prefs.StartProxyWithApp || _resumeProxy)
         {
             try
@@ -91,8 +96,13 @@ public partial class MainWindow
             }
             SyncProxyFields();
         }
-        try { await CheckAppAsync(false, token); }
-        catch (Exception ex) when (!token.IsCancellationRequested) { _windows.Log($"Zapret_app_Pff: {ex}"); }
+    }
+
+    private void TryDeleteUpdateFile(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException ex) { _windows.Log(ex.Message); }
+        catch (UnauthorizedAccessException ex) { _windows.Log(ex.Message); }
     }
 
     private async Task CheckAppAsync(bool manual, CancellationToken token)
@@ -152,9 +162,9 @@ public partial class MainWindow
             var setup = WindowsTools.Hidden(destination, "--wait-pid", Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
             if (!IsVisible)
                 setup.ArgumentList.Add("--tray");
-            if (_engine.IsRunning)
+            if (_engine.IsRunning || _autoConnectPending)
                 setup.ArgumentList.Add("--resume");
-            if (_proxy.Running)
+            if (_proxy.Running || _resumeProxy)
                 setup.ArgumentList.Add("--proxy");
             using var installer = Process.Start(setup) ?? throw new InvalidOperationException("Не удалось запустить установщик.");
             started = true;

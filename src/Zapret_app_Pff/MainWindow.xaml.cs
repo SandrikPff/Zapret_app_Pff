@@ -65,6 +65,9 @@ public partial class MainWindow : Window, IDisposable
 #if UPDATE_TEST
         if (!_prefs.UpdateTestInitialized)
             Save(_prefs with { AutoUpdate = false, AutoUpdateApp = false });
+#else
+        if (_prefs.UpdateTestInitialized)
+            Save(_prefs.FinishUpdateTest());
 #endif
         _proxy = new(Path.Combine(_windows.Data, "tg-ws"), _source);
         _autoConnectPending = resumeConnection || (trayOnly && _prefs.AutoConnect);
@@ -72,6 +75,7 @@ public partial class MainWindow : Window, IDisposable
         InitializeComponent();
         Theme.Apply(_prefs);
         LightThemeToggle.IsChecked = _prefs.Light;
+        AppVersionText.Text = $"Установлена версия {AppVersion}";
         LoadAccentPicker();
         _accentSaveTimer.Tick += (_, _) => CommitAccent();
         SyncStartupFields();
@@ -130,6 +134,21 @@ public partial class MainWindow : Window, IDisposable
     {
         try
         {
+            await InitializeAppUpdateAsync(token);
+            if (_exiting)
+                return;
+
+            string? startupWarning = null;
+            if (_prefs.StartInTray)
+            {
+                try { await _windows.EnsureStartupTaskAsync(token); }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    startupWarning = $"Автозапуск: {UserError(ex)}";
+                    _windows.Log(ex.ToString());
+                }
+            }
+
             _release = _store.ReadInstalled(out var readError);
             if (readError is not null)
                 _windows.Log(readError);
@@ -158,10 +177,9 @@ public partial class MainWindow : Window, IDisposable
                 else if (_status == "Подготовка…")
                     SetStatus("Готово к подключению.");
             }
-            if (updateWarning is not null && !_stopRequested)
-                SetStatus(updateWarning);
-
-            await InitializeComponentsAsync(token);
+            if (!_stopRequested && (startupWarning ?? updateWarning) is { } warning)
+                SetStatus(warning);
+            await InitializeProxyAsync(token);
         }
         finally
         {

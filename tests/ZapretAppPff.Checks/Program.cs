@@ -109,6 +109,23 @@ try
     Require(!updatesOff.AutoUpdate && updatesOff.NotifiedFlowsealRelease is null, "existing disabled preference survives upgrade");
     Require(!updatesOff.DisableUpdateNotices && updatesOff.AutoUpdateApp && updatesOff.AutoRecover,
         "older settings enable notices and the new defaults");
+    Require(updatesOff.FinishUpdateTest() == updatesOff, "stable installations retain their saved choices");
+    var defaults = new Preferences().Normalize();
+    Require(defaults.StartInTray && defaults.AutoConnect && defaults.AutoTest && defaults.AutoRecover &&
+        defaults.AutoUpdate && defaults.AutoUpdateApp && !defaults.DisableUpdateNotices,
+        "fresh installations use the stable startup and update defaults");
+    var testPreferences = updatesOff with
+    {
+        UpdateTestInitialized = true, AutoUpdateApp = false, DisableUpdateNotices = true,
+        StartInTray = false, AutoConnect = false, AutoTest = false, AutoRecover = false,
+        Light = true, StartProxyWithApp = true, Filters = new() { YouTubeWs = false }
+    };
+    var stablePreferences = testPreferences.FinishUpdateTest();
+    Require(!stablePreferences.UpdateTestInitialized && stablePreferences.StartInTray && stablePreferences.AutoConnect &&
+        stablePreferences.AutoTest && stablePreferences.AutoRecover && stablePreferences.AutoUpdate &&
+        stablePreferences.AutoUpdateApp && !stablePreferences.DisableUpdateNotices &&
+        stablePreferences.Light && stablePreferences.StartProxyWithApp && stablePreferences.Filters == testPreferences.Filters,
+        "test installations adopt the stable defaults once and keep their appearance, proxy and filter choices");
     Require(FlowsealSource.IsNewer("v2.0.0", "1.10.4") && !FlowsealSource.IsNewer("v1.0.6", "1.1.0"),
         "update versions are compared numerically");
 

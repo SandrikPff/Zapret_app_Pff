@@ -4,12 +4,16 @@ on:
   push:
     tags:
       - 'v*'
+  release:
+    types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   build:
+    if: github.event_name == 'push'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -28,3 +32,13 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           gh release upload $env:RELEASE_TAG ./dist/Zapret_app_Pff.exe --repo $env:GITHUB_REPOSITORY
+  verify-self-update:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && !github.event.release.prerelease)
+    runs-on: windows-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Verify the test app updates itself to the published stable release
+        run: ./tests/Test-SelfUpdate.ps1

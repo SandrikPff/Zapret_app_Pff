@@ -129,9 +129,21 @@ public sealed record Preferences
     public bool StartProxyWithApp { get; init; }
     public bool AutoRecover { get; init; } = true;
     public bool AutoTest { get; init; } = true;
-    public bool StartInTray { get; init; }
-    public bool AutoConnect { get; init; }
+    public bool StartInTray { get; init; } = true;
+    public bool AutoConnect { get; init; } = true;
     public Filters Filters { get; init; } = new();
+
+    public Preferences FinishUpdateTest() => !UpdateTestInitialized ? this : this with
+    {
+        UpdateTestInitialized = false,
+        AutoUpdate = true,
+        AutoUpdateApp = true,
+        DisableUpdateNotices = false,
+        AutoTest = true,
+        StartInTray = true,
+        AutoConnect = true,
+        AutoRecover = true
+    };
 
     public Preferences Normalize() => this with
     {

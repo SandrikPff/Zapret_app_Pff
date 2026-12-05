@@ -68,6 +68,12 @@ public sealed class WindowsTools
             throw new InvalidOperationException($"{error} Код Windows 0x{result.ExitCode:X8}. {result.Error}".Trim());
     }
 
+    public async Task EnsureStartupTaskAsync(CancellationToken token)
+    {
+        if (await RunAsync("schtasks.exe", token, "/Query", "/TN", TaskName) != 0)
+            await ConfigureTaskAsync(true, token);
+    }
+
     public async Task ConfigureTaskAsync(bool enabled, CancellationToken token)
     {
         if (!enabled)
