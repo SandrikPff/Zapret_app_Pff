@@ -107,13 +107,13 @@ try
         {"AutoUpdate":false}
         """)!.Normalize();
     Require(!updatesOff.AutoUpdate && updatesOff.NotifiedFlowsealRelease is null, "existing disabled preference survives upgrade");
-    var notified = updatesOff with { NotifiedFlowsealRelease = "1.10.4-001122334455" };
-    var restoredNotice = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(notified))!.Normalize();
-    Require(!restoredNotice.AutoUpdate && restoredNotice.NotifiedFlowsealRelease == notified.NotifiedFlowsealRelease,
-        "update notification can be remembered without changing automatic installation");
+    Require(!updatesOff.DisableUpdateNotices && updatesOff.AutoUpdateApp && updatesOff.AutoRecover,
+        "older settings enable notices and the new defaults");
+    Require(FlowsealSource.IsNewer("v2.0.0", "1.10.4") && !FlowsealSource.IsNewer("v1.0.6", "1.1.0"),
+        "update versions are compared numerically");
 
     Release? release = null;
-    if (args is ["--upstream"])
+    if (args is ["--upstream"] or ["--windows-upstream"])
     {
         var available = await store.CheckUpdateAsync(null, CancellationToken.None);
         Require(available is not null && !Directory.Exists(Path.Combine(folder, "flowseal")),
@@ -135,6 +135,10 @@ try
         Require(await store.CheckUpdateAsync(release, CancellationToken.None) is null,
             "current release produces no update candidate");
 
+        var legacyAsset = await source.FlowsealVersionAsync("1.10.4", CancellationToken.None);
+        var legacyRelease = await store.PrepareUpdateAsync(legacyAsset, Console.WriteLine, CancellationToken.None);
+        VerifyRelease(legacyRelease, args is ["--windows-upstream"]);
+
         var ipSet = Filters.ParseList(await source.IpSetAsync(CancellationToken.None), networks: true);
         Require(ipSet.Length > 0, "official IPSet validates");
         Require(HostsDocument.Edit(originalHosts, await source.HostsAsync(CancellationToken.None)).Added > 0,
@@ -148,46 +152,76 @@ try
     }
 
     if (release is not null)
-    {
-        var filters = new Filters { Game = GameMode.Tcp, TcpPorts = "9000-9010", DiscordFake = release.Fakes[0] };
-        var overlay = Path.Combine(folder, "User data", "lists");
-        Directory.CreateDirectory(overlay);
-        foreach (var name in Filters.UserListNames.Append("ipset-all.txt"))
-            File.WriteAllText(Path.Combine(overlay, name), "");
-
-        foreach (var profile in release.Profiles)
-        {
-            var resolved = ProfileCatalog.Resolve(release, profile, filters, overlay);
-            foreach (var (template, expanded) in profile.Arguments.Zip(resolved))
-            {
-                if (!template.Contains("%BIN%") && !template.Contains("%LISTS%"))
-                    continue;
-                var path = expanded[(expanded.IndexOf('=') + 1)..].TrimStart('@');
-                Require(Path.IsPathFullyQualified(path) && File.Exists(path), $"{profile.Name} has an absolute file argument: {expanded}");
-            }
-            Require(resolved.All(argument => !argument.Contains('%') && !argument.Contains('"')), profile.Name + " argument expansion");
-            Require(resolved.Any(argument => argument.StartsWith("--wf-tcp=") && argument.EndsWith(",9000-9010")),
-                profile.Name + " TCP ports");
-            Require(resolved.Any(argument => argument.StartsWith("--wf-udp=") && argument.EndsWith(",12")), profile.Name + " UDP off");
-        }
-        if (release.Tag is "1.10.4" or "fixture")
-        {
-            Require(release.Profiles.SelectMany(p => p.Arguments).Any(argument => argument == "--dpi-desync-fake-tls=!"),
-                "CMD caret escape is interpreted without a shell");
-            var general = release.Profiles.First(profile => profile.Name == "General");
-            var generalArguments = ProfileCatalog.Resolve(release, general, filters, overlay);
-            Require(generalArguments.Contains("--ipset-exclude=" + Path.Combine(release.Lists, "ipset-exclude.txt").Replace('\\', '/')),
-                "General finds the bundled ipset-exclude file regardless of working directory");
-            Require(generalArguments.Contains("--ipset=" + Path.Combine(overlay, "ipset-all.txt").Replace('\\', '/')),
-                "General finds the user IPSet in the overlay");
-        }
-        Console.WriteLine($"Flowseal {release.Tag}: parsed all {release.Profiles.Count} strategies.");
-    }
+        VerifyRelease(release, args is ["--windows-upstream"]);
     Console.WriteLine("All checks passed.");
 }
 finally
 {
     Directory.Delete(folder, true);
+}
+
+void VerifyRelease(Release release, bool dryRun)
+{
+    var filters = new Filters { Game = GameMode.Tcp, TcpPorts = "9000-9010" };
+    var overlay = Path.Combine(folder, "User data", "lists");
+    Directory.CreateDirectory(overlay);
+    foreach (var name in Filters.UserListNames.Append("ipset-all.txt"))
+        File.WriteAllText(Path.Combine(overlay, name), name.StartsWith("ipset") ? Filters.EmptyIpSet : "example.test\n");
+
+    foreach (var profile in release.Profiles)
+    {
+        var resolved = ProfileCatalog.Resolve(release, profile, filters, overlay);
+        foreach (var expanded in resolved.Where(argument => argument.StartsWith("--lua-init=@") ||
+            argument.StartsWith("--ipset=") || argument.StartsWith("--ipset-exclude=") ||
+            argument.StartsWith("--hostlist=") || argument.StartsWith("--hostlist-exclude=")))
+        {
+            var path = expanded[(expanded.IndexOf('=') + 1)..].TrimStart('@');
+            Require(Path.IsPathFullyQualified(path) && File.Exists(path), $"{profile.Name} has an absolute file argument: {expanded}");
+        }
+        Require(resolved.All(argument => !argument.Contains('%') && !argument.Contains('"')), profile.Name + " argument expansion");
+        Require(resolved.Any(argument => (argument.StartsWith("--wf-tcp=") || argument.StartsWith("--wf-tcp-out=")) && argument.EndsWith(",9000-9010")),
+            profile.Name + " TCP ports");
+        Require(resolved.Any(argument => (argument.StartsWith("--wf-udp=") || argument.StartsWith("--wf-udp-out=")) && argument.EndsWith(",12")), profile.Name + " UDP off");
+        if (release.UsesLua)
+        {
+            if (profile.Arguments.Contains("%YoutubeWSProfile%"))
+                Require(resolved.Contains("--name=GooglevideoWS"), profile.Name + " default YouTube WS");
+            Require(!ProfileCatalog.Resolve(release, profile, filters with { YouTubeWs = false }, overlay)
+                .Contains("--name=GooglevideoWS"), profile.Name + " YouTube WS can be disabled");
+            if (dryRun)
+            {
+                var launch = new System.Diagnostics.ProcessStartInfo(release.Executable)
+                {
+                    WorkingDirectory = release.Bin, UseShellExecute = false,
+                    RedirectStandardOutput = true, RedirectStandardError = true
+                };
+                launch.ArgumentList.Add("--dry-run");
+                foreach (var argument in resolved)
+                    launch.ArgumentList.Add(argument);
+                using var process = System.Diagnostics.Process.Start(launch)!;
+                var output = process.StandardOutput.ReadToEndAsync();
+                var errors = process.StandardError.ReadToEndAsync();
+                if (!process.WaitForExit(10000))
+                {
+                    process.Kill();
+                    throw new Exception(profile.Name + " dry run timed out");
+                }
+                Require(process.ExitCode == 0, $"{profile.Name} winws2 dry run: {output.Result} {errors.Result}");
+            }
+        }
+    }
+    if (!release.UsesLua)
+    {
+        Require(release.Profiles.SelectMany(p => p.Arguments).Any(argument => argument == "--dpi-desync-fake-tls=!"),
+            "CMD caret escape is interpreted without a shell");
+        var general = release.Profiles.First(profile => profile.Name == "General");
+        var generalArguments = ProfileCatalog.Resolve(release, general, filters, overlay);
+        Require(generalArguments.Contains("--ipset-exclude=" + Path.Combine(release.Lists, "ipset-exclude.txt").Replace('\\', '/')),
+            "General finds the bundled ipset-exclude file regardless of working directory");
+        Require(generalArguments.Contains("--ipset=" + Path.Combine(overlay, "ipset-all.txt").Replace('\\', '/')),
+            "General finds the user IPSet in the overlay");
+    }
+    Console.WriteLine($"Flowseal {release.Tag}: parsed all {release.Profiles.Count} strategies.");
 }
 
 static void Require(bool condition, string check)

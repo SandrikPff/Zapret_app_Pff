@@ -58,6 +58,18 @@ public static class Benchmarks
 
     public static async Task<ProfileResult> RunAsync(Profile profile, CancellationToken token)
     {
+        var ports = await ProbeAsync(Endpoints, token);
+        return new(profile.Id, ports);
+    }
+
+    public static async Task<bool> DiscordRespondsAsync(CancellationToken token) =>
+        (await ProbeAsync(Endpoints.Take(2), token)).Any(port => port.Passed);
+
+    public static async Task<bool> InternetRespondsAsync(CancellationToken token) =>
+        (await ProbeAsync([new Uri("https://www.msftconnecttest.com/connecttest.txt")], token)).Any(port => port.Passed);
+
+    private static async Task<PortResult[]> ProbeAsync(IEnumerable<Uri> endpoints, CancellationToken token)
+    {
         using var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -67,8 +79,7 @@ public static class Benchmarks
             MaxResponseHeadersLength = 32
         };
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        var ports = await Task.WhenAll(Endpoints.Select(uri => CheckPortAsync(client, uri, token)));
-        return new(profile.Id, ports);
+        return await Task.WhenAll(endpoints.Select(uri => CheckPortAsync(client, uri, token)));
     }
 
     private static async Task<PortResult> CheckPortAsync(HttpClient client, Uri uri, CancellationToken token)
@@ -125,9 +136,10 @@ public static class Benchmarks
             var connections = NetworkInterface.GetAllNetworkInterfaces()
                 .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up &&
                     adapter.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-                .Select(adapter => adapter.Id + ":" + string.Join(",",
-                    adapter.GetIPProperties().GatewayAddresses
-                        .Select(gateway => gateway.Address.ToString()).Order(StringComparer.Ordinal)))
+                .Select(adapter => (adapter.Id, Gateways: adapter.GetIPProperties().GatewayAddresses
+                    .Select(gateway => gateway.Address.ToString()).Order(StringComparer.Ordinal).ToArray()))
+                .Where(connection => connection.Gateways.Length > 0)
+                .Select(connection => connection.Id + ":" + string.Join(",", connection.Gateways))
                 .Order(StringComparer.Ordinal);
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", connections))));
         }

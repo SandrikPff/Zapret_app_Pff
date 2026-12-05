@@ -9,25 +9,42 @@ public sealed record Release(string Tag, string Root, IReadOnlyList<Profile> Pro
 {
     public string Bin => Path.Combine(Root, "bin");
     public string Lists => Path.Combine(Root, "lists");
+    public string Executable { get; init; } = "";
+    public bool UsesLua => Directory.Exists(Path.Combine(Root, "lua"));
 }
 
 public static partial class ProfileCatalog
 {
+    public static string? ExecutableAt(string root)
+    {
+        var bin = Path.Combine(root, "bin");
+        if (!Directory.Exists(bin))
+            return null;
+
+        var entries = Directory.EnumerateFiles(bin, "*.exe").ToDictionary(
+            path => Path.GetFileName(path), StringComparer.OrdinalIgnoreCase);
+        var used = Directory.EnumerateFiles(root, "*.bat")
+            .Where(script => !Path.GetFileName(script).StartsWith("service", StringComparison.OrdinalIgnoreCase)
+                && new FileInfo(script).Length <= 200_000)
+            .SelectMany(File.ReadLines)
+            .Select(line => StartCommand().Match(line.Trim()))
+            .Where(match => match.Success)
+            .Select(match => match.Groups["exe"].Value)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return used.Length == 1 ? entries.GetValueOrDefault(used[0]) : null;
+    }
+
     public static Release Read(string tag, string root)
     {
         var bin = Path.Combine(root, "bin");
-        foreach (var file in new[] { "winws.exe", "WinDivert64.sys", "WinDivert.dll", "cygwin1.dll" })
+        var executable = ExecutableAt(root) ?? throw new InvalidDataException("В релизе отсутствует winws.");
+        foreach (var file in new[] { Path.GetFileName(executable), "WinDivert64.sys", "WinDivert.dll", "cygwin1.dll" })
         {
             var path = Path.Combine(bin, file);
             if (!File.Exists(path))
                 throw new InvalidDataException($"В релизе отсутствует {file}.");
-            using var stream = File.OpenRead(path);
-            using var pe = new PEReader(stream);
-            if (pe.PEHeaders.CoffHeader.Machine != Machine.Amd64 ||
-                pe.PEHeaders.PEHeader?.Magic != PEMagic.PE32Plus)
-            {
-                throw new InvalidDataException($"{file} не предназначен для Windows x64.");
-            }
+            ValidateWindowsExecutable(path);
         }
 
         var profiles = new List<Profile>();
@@ -42,12 +59,17 @@ public static partial class ProfileCatalog
             if (new FileInfo(script).Length > 200_000)
                 throw new InvalidDataException("Сценарий стратегии слишком большой.");
 
-            var arguments = Parse(File.ReadAllLines(script));
+            var arguments = Parse(File.ReadAllLines(script), Path.GetFileName(executable));
             if (arguments is null)
                 continue;
 
             foreach (var argument in arguments)
                 VerifyReference(root, argument);
+            if (arguments.Contains("%YoutubeWSOptions%"))
+            {
+                VerifyReference(root, "--lua-init=@%LUA%wssize-compensate.lua");
+                VerifyReference(root, "--lua-init=@%LUA%wssize-retry.lua");
+            }
             var id = Path.GetFileName(script);
             var name = Path.GetFileNameWithoutExtension(script);
             if (name.StartsWith("general (", StringComparison.OrdinalIgnoreCase) && name.EndsWith(')'))
@@ -66,10 +88,19 @@ public static partial class ProfileCatalog
             .Where(file => Filters.SafeFake(file).Length > 0)
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        return new(tag, root, profiles, fakes);
+        return new(tag, root, profiles, fakes) { Executable = executable };
     }
 
-    public static IReadOnlyList<string>? Parse(IReadOnlyList<string> lines)
+    public static void ValidateWindowsExecutable(string path)
+    {
+        using var stream = File.OpenRead(path);
+        using var pe = new PEReader(stream);
+        if (pe.PEHeaders.CoffHeader.Machine != Machine.Amd64 ||
+            pe.PEHeaders.PEHeader?.Magic != PEMagic.PE32Plus)
+            throw new InvalidDataException($"{Path.GetFileName(path)} не предназначен для Windows x64.");
+    }
+
+    public static IReadOnlyList<string>? Parse(IReadOnlyList<string> lines, string? executable = null)
     {
         for (var index = 0; index < lines.Count; index++)
         {
@@ -78,23 +109,29 @@ public static partial class ProfileCatalog
             if (!match.Success)
                 continue;
 
+            if (executable is not null && !match.Groups["exe"].Value.Equals(executable, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Стратегия рассчитана на другой движок winws.");
+
             var arguments = new StringBuilder();
             line = match.Groups["args"].Value;
             while (line.TrimEnd().EndsWith('^'))
             {
                 arguments.Append(line.TrimEnd()[..^1]).Append(' ');
-                if (++index == lines.Count)
-                    throw new InvalidDataException("Незаконченная строка аргументов winws.");
-                line = lines[index].Trim();
+                do
+                {
+                    if (++index == lines.Count)
+                        throw new InvalidDataException("Незаконченная строка аргументов winws.");
+                    line = lines[index].Trim();
+                } while (line.Length == 0);
             }
             arguments.Append(line);
             var tokens = Tokenize(arguments.ToString());
-            if (tokens.Count == 0 || tokens.Any(arg => !arg.StartsWith("--", StringComparison.Ordinal)))
+            if (tokens.Count == 0 || tokens.Any(arg => !arg.StartsWith("--", StringComparison.Ordinal) && arg is not ("%YoutubeWSOptions%" or "%YoutubeWSProfile%")))
                 throw new InvalidDataException("Неподдерживаемая команда запуска winws.");
             return tokens;
         }
 
-        if (lines.Any(line => line.Contains("winws.exe", StringComparison.OrdinalIgnoreCase)))
+        if (lines.Any(line => line.Contains("winws.exe", StringComparison.OrdinalIgnoreCase) || line.Contains("winws2.exe", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("В релизе изменился формат запуска winws.");
         return null;
     }
@@ -132,6 +169,9 @@ public static partial class ProfileCatalog
 
     private static void VerifyReference(string root, string argument)
     {
+        if (argument is "%YoutubeWSOptions%" or "%YoutubeWSProfile%")
+            return;
+
         var stripped = argument
             .Replace("%GameFilterTCP%", "", StringComparison.OrdinalIgnoreCase)
             .Replace("%GameFilterUDP%", "", StringComparison.OrdinalIgnoreCase)
@@ -141,7 +181,7 @@ public static partial class ProfileCatalog
         if (match.Success)
         {
             var name = match.Groups["name"].Value;
-            var folder = match.Groups["folder"].Value.Equals("BIN", StringComparison.OrdinalIgnoreCase) ? "bin" : "lists";
+            var folder = match.Groups["folder"].Value.ToLowerInvariant();
             if (folder == "lists" && Filters.UserListNames.Contains(name, StringComparer.OrdinalIgnoreCase))
                 return;
             if (!File.Exists(Path.Combine(root, folder, name)))
@@ -155,7 +195,22 @@ public static partial class ProfileCatalog
 
     public static IReadOnlyList<string> Resolve(Release release, Profile profile, Filters filters, string overlay)
     {
-        return profile.Arguments.Select(ResolveArgument).ToArray();
+        return profile.Arguments.SelectMany(arg => arg switch
+        {
+            "%YoutubeWSOptions%" => filters.YouTubeWs ? new[]
+            {
+                "--wf-tcp-empty=1", "--ipcache-hostname=1",
+                "--lua-init=@%LUA%wssize-compensate.lua", "--lua-init=@%LUA%wssize-retry.lua"
+            } : [],
+            "%YoutubeWSProfile%" => filters.YouTubeWs ? new[]
+            {
+                "--name=GooglevideoWS", "--filter-tcp=443", "--hostlist-domains=googlevideo.com",
+                "--payload=all", "--in-range=-s1", "--lua-desync=wssize_first_retry",
+                "--lua-desync=wssize_compensate", "--in-range=x", "--lua-desync=wssize:wsize=1:scale=1",
+                "--payload=tls_client_hello", "--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero", "--new"
+            } : [],
+            _ => [arg]
+        }).Select(ResolveArgument).ToArray();
 
         string ResolveArgument(string arg)
         {
@@ -163,9 +218,12 @@ public static partial class ProfileCatalog
             if (match.Success)
             {
                 var name = match.Groups["name"].Value;
-                var isBin = match.Groups["folder"].Value.Equals("BIN", StringComparison.OrdinalIgnoreCase);
-                var directory = isBin ? release.Bin : release.Lists;
-                if (isBin)
+                var folder = match.Groups["folder"].Value.ToLowerInvariant();
+                var directory = Path.Combine(release.Root, folder);
+                if (folder == "lua" && name == "blobs.lua" &&
+                    (filters.DiscordFake.Length > 0 || filters.GameFake.Length > 0))
+                    directory = overlay;
+                if (folder == "bin")
                 {
                     var selected = name.ToUpperInvariant() switch
                     {
@@ -175,8 +233,8 @@ public static partial class ProfileCatalog
                     };
                     name = release.Fakes.FirstOrDefault(fake => fake.Equals(selected, StringComparison.OrdinalIgnoreCase)) ?? name;
                 }
-                else if (name.Equals("ipset-all.txt", StringComparison.OrdinalIgnoreCase) ||
-                    Filters.UserListNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+                else if (folder == "lists" && (name.Equals("ipset-all.txt", StringComparison.OrdinalIgnoreCase) ||
+                    Filters.UserListNames.Contains(name, StringComparer.OrdinalIgnoreCase)))
                 {
                     directory = overlay;
                     name = name.ToLowerInvariant();
@@ -192,10 +250,10 @@ public static partial class ProfileCatalog
         }
     }
 
-    [GeneratedRegex("""^start\s+(?:"[^"]*"\s+)?(?:/[a-z]+\s+)*"%BIN%winws\.exe"\s+(?<args>.*)$""", RegexOptions.IgnoreCase)]
+    [GeneratedRegex("""^start\s+(?:"[^"]*"\s+)?(?:/[a-z]+\s+)*"%BIN%(?<exe>[0-9A-Za-z_.-]+\.exe)"\s+(?<args>.*)$""", RegexOptions.IgnoreCase)]
     private static partial Regex StartCommand();
 
-    [GeneratedRegex(@"%(?<folder>BIN|LISTS)%(?<name>[0-9A-Za-z_.-]+)\z", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"%(?<folder>BIN|LISTS|LUA)%(?<name>[0-9A-Za-z_.-]+)\z", RegexOptions.IgnoreCase)]
     private static partial Regex FileReference();
 
     [GeneratedRegex(@"\d+")]

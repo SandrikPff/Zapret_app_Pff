@@ -54,13 +54,44 @@ public sealed class WinwsEngine : IDisposable
         }
     }
 
+    public static async Task ValidateAsync(Release release, Profile profile, Filters filters, string overlay,
+        CancellationToken token)
+    {
+        if (!release.UsesLua)
+            return;
+
+        var info = WindowsTools.Hidden(release.Executable, "--dry-run");
+        info.WorkingDirectory = release.Bin;
+        info.RedirectStandardOutput = true;
+        info.RedirectStandardError = true;
+        foreach (var argument in ProfileCatalog.Resolve(release, profile, filters, overlay))
+            info.ArgumentList.Add(argument);
+        using var process = Process.Start(info) ?? throw new InvalidOperationException("Не удалось проверить параметры Winws.");
+        var output = process.StandardOutput.ReadToEndAsync(token);
+        var errors = process.StandardError.ReadToEndAsync(token);
+        try { await process.WaitForExitAsync(token).WaitAsync(TimeSpan.FromSeconds(10), token); }
+        catch
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            throw;
+        }
+        if (process.ExitCode != 0)
+        {
+            var detail = (await errors + "\n" + await output).Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim()).TakeLast(3);
+            throw new InvalidDataException($"Flowseal {release.Tag}, {profile.Name}: {string.Join(" · ", detail)}");
+        }
+        await Task.WhenAll(output, errors);
+    }
+
     public async Task StartAsync(Release release, Profile profile, Filters filters, string overlay, CancellationToken token)
     {
         if (_process is not null)
             throw new InvalidOperationException("Сначала остановите текущую стратегию.");
         token.ThrowIfCancellationRequested();
 
-        var info = WindowsTools.Hidden(Path.Combine(release.Bin, "winws.exe"));
+        var info = WindowsTools.Hidden(release.Executable);
         info.WorkingDirectory = release.Bin;
         info.RedirectStandardOutput = true;
         info.RedirectStandardError = true;
@@ -170,7 +201,7 @@ public sealed class WinwsEngine : IDisposable
         ClearProcess();
     }
 
-    private sealed class Job : IDisposable
+    internal sealed class Job : IDisposable
     {
         private readonly SafeFileHandle _handle = CreateJobObject(IntPtr.Zero, null);
 

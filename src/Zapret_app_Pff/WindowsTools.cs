@@ -137,6 +137,22 @@ public sealed class WindowsTools
         LocalFiles.WriteText(Path.Combine(Overlay, "list-exclude-user.txt"), NonEmpty(excluded, "domain.example.abc\r\n"));
         LocalFiles.WriteText(Path.Combine(Overlay, "ipset-exclude-user.txt"), NonEmpty(networks, Filters.EmptyIpSet));
         LocalFiles.WriteText(Path.Combine(Overlay, "ipset-all.txt"), ipSet);
+
+        var bundledBlobs = Path.Combine(release.Root, "lua", "blobs.lua");
+        if (release.UsesLua && File.Exists(bundledBlobs) &&
+            (filters.DiscordFake.Length > 0 || filters.GameFake.Length > 0))
+        {
+            var script = File.ReadAllText(bundledBlobs);
+            script = SelectBlob(script, "ACTIVE_DISCORD_UDP.bin", filters.DiscordFake);
+            script = SelectBlob(script, "ACTIVE_GAME_UDP.bin", filters.GameFake);
+            LocalFiles.WriteText(Path.Combine(Overlay, "blobs.lua"), script);
+        }
+
+        string SelectBlob(string script, string original, string requested)
+        {
+            var selected = release.Fakes.FirstOrDefault(name => name.Equals(requested, StringComparison.OrdinalIgnoreCase));
+            return selected is null ? script : script.Replace('"' + original + '"', '"' + selected + '"', StringComparison.Ordinal);
+        }
     }
 
     private ComputerService ReadLegacy() => new(ServiceState("zapret"), HasFlowsealMarker());
@@ -201,7 +217,7 @@ public sealed class WindowsTools
     private static IReadOnlyList<string> FindOtherWinws(int? ownProcess)
     {
         var found = new List<string>();
-        foreach (var process in Process.GetProcessesByName("winws"))
+        foreach (var process in Process.GetProcessesByName("winws").Concat(Process.GetProcessesByName("winws2")))
         {
             using (process)
             {

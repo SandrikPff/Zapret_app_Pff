@@ -81,6 +81,15 @@
                         <AccessText Text="Стратегии"/>
                     </StackPanel>
                 </RadioButton>
+                <RadioButton x:Name="ProxyNav" GroupName="Pages" Style="{StaticResource Navigation}" Checked="NavigateClick"
+                    AutomationProperties.Name="TG WS Proxy" Margin="0,0,0,5">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="M 0,7 L 16,0 L 12,15 L 7,10 L 5,13 L 5,9 Z M 5,9 L 12,4"
+                            Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                            StrokeThickness="1.5" StrokeLineJoin="Round" Margin="0,0,10,0"/>
+                        <AccessText Text="TG WS Proxy"/>
+                    </StackPanel>
+                </RadioButton>
                 <RadioButton x:Name="SettingsNav" GroupName="Pages" Style="{StaticResource Navigation}" Checked="NavigateClick"
                     AutomationProperties.Name="Настройки">
                     <StackPanel Orientation="Horizontal">
@@ -238,6 +247,60 @@
                 </Border>
             </Grid>
 
+            <ScrollViewer x:Name="ProxyPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="ProxyControls" Margin="0,0,8,0">
+                    <TextBlock Text="TG WS Proxy" FontWeight="Bold" FontSize="32" Margin="0,0,0,18"/>
+                    <Border Style="{StaticResource SettingsSection}">
+                        <StackPanel>
+                            <TextBlock x:Name="ProxyStatus" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                            <TextBlock Text="Локальный MTProto-прокси Flowseal для Telegram Desktop. При работающем прокси щелчок по значку в трее открывает подключение в Telegram."
+                                Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                            <WrapPanel>
+                                <Button x:Name="ProxyPower" Content="Запустить" Style="{StaticResource PrimaryButton}"
+                                    Click="ProxyPowerClick" Margin="0,0,8,8"/>
+                                <Button x:Name="ProxyOpen" Content="Открыть в Telegram" Click="ProxyOpenClick" Margin="0,0,8,8"/>
+                                <Button Content="Обновить TG WS" Click="ProxyUpdateClick" Margin="0,0,8,8"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SettingsSection}">
+                        <StackPanel>
+                            <TextBlock Text="Локальное подключение" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                            <TextBlock Text="Порт на 127.0.0.1" Style="{StaticResource FieldLabel}"/>
+                            <TextBox x:Name="ProxyPort" MaxLength="5" Width="140" HorizontalAlignment="Left"
+                                Margin="0,0,0,10" AutomationProperties.Name="Локальный порт TG WS"/>
+                            <TextBlock Text="Secret MTProto" Style="{StaticResource FieldLabel}"/>
+                            <PasswordBox x:Name="ProxySecret" MaxLength="32" Padding="6" Width="280" HorizontalAlignment="Left"
+                                Margin="0,0,0,4" AutomationProperties.Name="Secret MTProto"/>
+                            <TextBlock Text="Оставьте поле пустым, чтобы создать новый ключ." Style="{StaticResource MutedText}" Margin="0,0,0,10"/>
+                            <TextBlock Text="Адреса дата-центров · номер:IP" Style="{StaticResource FieldLabel}"/>
+                            <TextBox x:Name="ProxyDc" AcceptsReturn="True" Height="62" MaxLength="3000"
+                                VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Margin="0,0,0,12"
+                                AutomationProperties.Name="Адреса дата-центров TG WS"/>
+                            <CheckBox x:Name="ProxyFallback" Content="Резервный режим через Cloudflare" Margin="0,0,0,9"/>
+                            <CheckBox x:Name="ProxyMedia" Content="HTTP/2 для медиа через Cloudflare" Margin="0,0,0,9"/>
+                            <CheckBox x:Name="ProxyVerbose" Content="Подробный журнал" Margin="0,0,0,12"/>
+                            <Button Content="Применить настройки" Click="ProxyApplyClick" HorizontalAlignment="Left"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SettingsSection}">
+                        <StackPanel>
+                            <TextBlock Text="Запуск и обновления TG WS" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                            <DockPanel Margin="0,0,0,10">
+                                <CheckBox x:Name="ProxyStartChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
+                                    AutomationProperties.Name="Запускать TG WS вместе с приложением"/>
+                                <TextBlock Text="Запускать TG WS вместе с приложением" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DockPanel>
+                                <CheckBox x:Name="ProxyAutoChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
+                                    AutomationProperties.Name="Автообновление TG WS"/>
+                                <TextBlock Text="Автообновление TG WS" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
             <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="0,0,8,0">
                     <TextBlock Text="Настройки" FontWeight="Bold" FontSize="32" Margin="0,0,0,18"/>
@@ -276,15 +339,6 @@
                             <StackPanel>
                                 <TextBlock Text="При запуске" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,11"/>
                                 <DockPanel Margin="0,0,0,10" LastChildFill="True">
-                                    <CheckBox x:Name="AutoUpdateChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
-                                        AutomationProperties.Name="Устанавливать обновления Flowseal при запуске"/>
-                                    <StackPanel Margin="0,0,12,0">
-                                        <TextBlock Text="Устанавливать обновления Flowseal при запуске" TextWrapping="Wrap" />
-                                        <TextBlock Text="Уведомления о новых релизах приходят при любом положении тумблера."
-                                            Style="{StaticResource MutedText}" FontSize="12" Margin="0,3,0,0"/>
-                                    </StackPanel>
-                                </DockPanel>
-                                <DockPanel Margin="0,0,0,10" LastChildFill="True">
                                     <CheckBox x:Name="AutoTestChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
                                         AutomationProperties.Name="Автоматически проверять стратегии"/>
                                     <TextBlock Text="Проверять стратегии автоматически" VerticalAlignment="Center" Margin="0,0,12,0"/>
@@ -300,6 +354,46 @@
                                     <StackPanel Margin="0,0,12,0">
                                         <TextBlock Text="Автоподключение к лучшей стратегии"/>
                                         <TextBlock Text="Включает также запуск в трее." Style="{StaticResource MutedText}" FontSize="12" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="Обновления и уведомления" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                                <DockPanel Margin="0,0,0,10" LastChildFill="True">
+                                    <CheckBox x:Name="AutoUpdateChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
+                                        AutomationProperties.Name="Устанавливать обновления Flowseal при запуске"/>
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Устанавливать обновления Flowseal при запуске" TextWrapping="Wrap" />
+                                        <TextBlock Text="Если тумблер выключен, доступный релиз можно установить вручную."
+                                            Style="{StaticResource MutedText}" FontSize="12" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <CheckBox x:Name="AppAutoChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
+                                        AutomationProperties.Name="Автообновление Zapret_app_Pff"/>
+                                    <TextBlock Text="Автообновление Zapret_app_Pff через GitHub" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                </DockPanel>
+                                <DockPanel Margin="0,0,0,12">
+                                    <CheckBox x:Name="NoticesOffChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
+                                        AutomationProperties.Name="Отключить уведомления об обновлениях"/>
+                                    <TextBlock Text="Отключить уведомления об обновлениях" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                </DockPanel>
+                                <Button Content="Обновить Zapret_app_Pff" Click="AppUpdateClick" HorizontalAlignment="Left"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingsSection}">
+                            <StackPanel>
+                                <TextBlock Text="Восстановление связи" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                                <DockPanel>
+                                    <CheckBox x:Name="RecoverChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
+                                        AutomationProperties.Name="Быстро переключать стратегию при сбое Discord"/>
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Быстро переключать стратегию при сбое Discord" TextWrapping="Wrap"/>
+                                        <TextBlock Text="В автоматическом режиме проверяет до трёх запасных стратегий при сбое."
+                                            TextWrapping="Wrap" Style="{StaticResource MutedText}" FontSize="12" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </DockPanel>
                             </StackPanel>
@@ -363,6 +457,11 @@
                                             VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Исключённые IP и подсети CIDR"/>
                                     </StackPanel>
                                 </Expander>
+                                <DockPanel Margin="0,0,0,12">
+                                    <CheckBox x:Name="YouTubeWsChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}"
+                                        AutomationProperties.Name="YouTube WS для Winws2"/>
+                                    <TextBlock Text="YouTube WS для Winws2" VerticalAlignment="Center"/>
+                                </DockPanel>
                                 <Button Content="Применить фильтры" Style="{StaticResource PrimaryButton}" Click="ApplyFiltersClick" HorizontalAlignment="Left"/>
                             </StackPanel>
                         </Border>

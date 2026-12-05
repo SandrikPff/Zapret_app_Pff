@@ -15,12 +15,26 @@ namespace ZapretAppPff.Installer
         private const string PayloadName = "ZapretAppPff.Installation.zip";
 
         [STAThread]
-        private static int Main()
+        private static int Main(string[] args)
         {
+            var relaunchOnFailure = false;
             try
             {
                 if (!Environment.Is64BitOperatingSystem)
                     throw new PlatformNotSupportedException("Требуется Windows 10 или 11 x64.");
+
+                if (args.Length > 0)
+                {
+                    if (args.Length < 2 || args[0] != "--wait-pid" || !int.TryParse(args[1], out var pid) || pid <= 0)
+                        throw new InvalidOperationException("Некорректные параметры обновления.");
+                    Process previous;
+                    try { previous = Process.GetProcessById(pid); }
+                    catch (ArgumentException) { previous = null; }
+                    using (previous)
+                        if (previous != null && !previous.WaitForExit(30000))
+                            throw new InvalidOperationException("Приложение не завершилось за 30 секунд.");
+                    relaunchOnFailure = true;
+                }
 
                 var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Product);
                 using (var mutex = new Mutex(false, InstallationRegistration.SetupMutex))
@@ -47,6 +61,7 @@ namespace ZapretAppPff.Installer
                         using (Process.Start(new ProcessStartInfo(executable)
                         {
                             WorkingDirectory = app,
+                            Arguments = RelaunchArguments(args),
                             UseShellExecute = false,
                             CreateNoWindow = true
                         }))
@@ -63,8 +78,31 @@ namespace ZapretAppPff.Installer
             {
                 MessageBox.Show("Не удалось установить или запустить приложение.\n\n" + ex.Message,
                     Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (relaunchOnFailure)
+                {
+                    try
+                    {
+                        var app = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Product, "app");
+                        using (Process.Start(new ProcessStartInfo(Path.Combine(app, Product + ".exe"))
+                        {
+                            WorkingDirectory = app,
+                            Arguments = RelaunchArguments(args),
+                            UseShellExecute = false
+                        })) { }
+                    }
+                    catch (Exception) { }
+                }
                 return 1;
             }
+        }
+
+        private static string RelaunchArguments(string[] args)
+        {
+            var result = "";
+            for (var index = 2; index < args.Length; index++)
+                if (args[index] == "--tray" || args[index] == "--resume" || args[index] == "--proxy")
+                    result += " " + args[index];
+            return result.TrimStart();
         }
 
         private static void Install(string root, string app)

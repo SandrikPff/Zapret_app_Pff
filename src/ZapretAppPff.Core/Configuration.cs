@@ -18,6 +18,7 @@ public sealed record Filters
     public static readonly string[] UserListNames = ["list-general-user.txt", "list-exclude-user.txt", "ipset-exclude-user.txt"];
 
     public GameMode Game { get; init; }
+    public bool YouTubeWs { get; init; } = true;
     public string TcpPorts { get; init; } = DefaultRange;
     public string UdpPorts { get; init; } = DefaultRange;
     public IpSetMode IpSet { get; init; }
@@ -121,6 +122,12 @@ public sealed record Preferences
     public string Accent { get; init; } = "#FF475B";
     public bool AutoUpdate { get; init; } = true;
     public string? NotifiedFlowsealRelease { get; init; }
+    public bool DisableUpdateNotices { get; init; }
+    public bool UpdateTestInitialized { get; init; }
+    public bool AutoUpdateApp { get; init; } = true;
+    public bool AutoUpdateProxy { get; init; } = true;
+    public bool StartProxyWithApp { get; init; }
+    public bool AutoRecover { get; init; } = true;
     public bool AutoTest { get; init; } = true;
     public bool StartInTray { get; init; }
     public bool AutoConnect { get; init; }

@@ -48,7 +48,7 @@ public partial class App : Application
             }
 
             Directory.CreateDirectory(WindowsTools.Home);
-            var window = new MainWindow(trayOnly);
+            var window = new MainWindow(trayOnly, e.Args.Contains("--resume"), e.Args.Contains("--proxy"));
             MainWindow = window;
             _show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Zapret_app_Pff.Show");
             _showRegistration = ThreadPool.RegisterWaitForSingleObject(_show, (_, _) =>

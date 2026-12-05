@@ -7,7 +7,7 @@
     <RootNamespace>ZapretAppPff.Uninstaller</RootNamespace>
     <ApplicationIcon>../Zapret_app_Pff/Assets/Pilot.ico</ApplicationIcon>
     <ApplicationManifest>../Installer/app.manifest</ApplicationManifest>
-    <Version>1.0.6</Version>
+    <Version>1.1.0</Version>
     <Company>Zapret_app_Pff</Company>
     <Product>Zapret_app_Pff</Product>
     <Description>Zapret_app_Pff Uninstaller</Description>

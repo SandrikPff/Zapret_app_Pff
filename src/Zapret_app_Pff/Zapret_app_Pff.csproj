@@ -10,11 +10,14 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/Pilot.ico</ApplicationIcon>
-    <Version>1.0.6</Version>
+    <Version>1.1.0</Version>
     <Company>Zapret_app_Pff</Company>
     <Product>Zapret_app_Pff</Product>
     <Description>Flowseal strategy manager for Windows</Description>
     <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(UpdateTest)' == 'true'">
+    <DefineConstants>$(DefineConstants);UPDATE_TEST</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../ZapretAppPff.Core/ZapretAppPff.Core.csproj" />

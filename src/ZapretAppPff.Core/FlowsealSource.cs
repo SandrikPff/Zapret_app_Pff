@@ -16,7 +16,7 @@ public sealed record ReleaseAsset(string Tag, Uri Uri, long Size, byte[] Sha256)
 public sealed class FlowsealSource : IDisposable
 {
     public const string ReleasePage = "https://github.com/Flowseal/zapret-discord-youtube/releases/latest";
-    private const string ReleaseApi = "https://api.github.com/repos/Flowseal/zapret-discord-youtube/releases/latest";
+    private const string Repository = "Flowseal/zapret-discord-youtube";
     private const string DataRoot = "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/";
     private const long MaxArchiveSize = 64 * 1024 * 1024;
 
@@ -31,10 +31,45 @@ public sealed class FlowsealSource : IDisposable
         _http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     }
 
-    public async Task<ReleaseAsset> LatestAsync(CancellationToken token)
+    public Task<ReleaseAsset> LatestAsync(CancellationToken token) =>
+        ReadReleaseAsync(Repository, "latest", SelectFlowsealArchive, MaxArchiveSize, token);
+
+    public Task<ReleaseAsset> FlowsealVersionAsync(string tag, CancellationToken token)
+    {
+        if (!ReleaseStore.ValidTag(tag))
+            throw new ArgumentException("Некорректная версия Flowseal.", nameof(tag));
+        return ReadReleaseAsync(Repository, $"tags/{tag}", SelectFlowsealArchive, MaxArchiveSize, token);
+    }
+
+    public Task<ReleaseAsset> LatestAppAsync(CancellationToken token) =>
+        ReadReleaseAsync("SandrikPff/Zapret_app_Pff", "latest",
+            (_, name) => name.Equals("Zapret_app_Pff.exe", StringComparison.OrdinalIgnoreCase) ? 1 : 0,
+            256L * 1024 * 1024, token);
+
+    public Task<ReleaseAsset> LatestProxyAsync(CancellationToken token) =>
+        ReadReleaseAsync("Flowseal/tg-ws-proxy", "latest",
+            (_, name) => name.Equals("TgWsProxy_windows.exe", StringComparison.OrdinalIgnoreCase) ? 1 : 0,
+            128L * 1024 * 1024, token);
+
+    private static int SelectFlowsealArchive(string tag, string name)
+    {
+        if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+            Regex.IsMatch(name, @"(?:^|[-_. ])(?:linux|macos|darwin|osx|source|src|arm(?:64)?|aarch64|x86|win32|32bit)(?:[-_. ]|$)",
+                RegexOptions.IgnoreCase))
+            return 0;
+        if (Regex.IsMatch(name, "(?:windows|win)[-_. ]*(?:x64|amd64|64bit)", RegexOptions.IgnoreCase))
+            return 4;
+        if (name.Equals($"zapret-discord-youtube-{tag}.zip", StringComparison.OrdinalIgnoreCase))
+            return 3;
+        return Regex.IsMatch(name, @"(?:^|[-_. ])(?:win|windows)(?:[-_. ]|$)", RegexOptions.IgnoreCase) ? 2 : 1;
+    }
+
+    private async Task<ReleaseAsset> ReadReleaseAsync(string repository, string releasePath,
+        Func<string, string, int> score, long limit, CancellationToken token)
     {
         using var deadline = Deadline(token, 15);
-        using var response = await _http.GetAsync(ReleaseApi, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        using var response = await _http.GetAsync($"https://api.github.com/repos/{repository}/releases/{releasePath}",
+            HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength is > 1_000_000)
             throw new InvalidDataException("Ответ GitHub слишком большой.");
@@ -44,34 +79,31 @@ public sealed class FlowsealSource : IDisposable
         if (info.Tag is null || !ReleaseStore.ValidTag(info.Tag))
             throw new InvalidDataException("GitHub вернул некорректную версию.");
 
-        var assetNames = new[]
-        {
-            $"zapret-discord-youtube-{info.Tag}.zip",
-            $"zapret-discord-youtube-{info.Tag}-windows-x64.zip",
-            $"zapret-discord-youtube-{info.Tag}-win-x64.zip"
-        };
-        var asset = assetNames.Select(name => info.Assets?.FirstOrDefault(entry =>
-            string.Equals(entry.Name, name, StringComparison.OrdinalIgnoreCase))).FirstOrDefault(entry => entry is not null);
-        if (asset?.Digest is null || !Regex.IsMatch(asset.Digest, @"\Asha256:[0-9a-fA-F]{64}\z") ||
-            asset.Size is <= 0 or > MaxArchiveSize ||
-            !Uri.TryCreate(asset.Url, UriKind.Absolute, out var uri) ||
-            !IsHttpsHost(uri, "github.com") ||
-            !uri.AbsolutePath.Equals($"/Flowseal/zapret-discord-youtube/releases/download/{info.Tag}/{asset.Name}",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidDataException("В релизе GitHub нет подходящего ZIP с контрольной суммой SHA-256.");
-        }
+        var candidates = (info.Assets ?? []).Where(asset =>
+                asset.Name is { Length: > 0 and <= 180 } name && Regex.IsMatch(name, @"\A[A-Za-z0-9._ -]+\z") &&
+                asset.Digest is not null && Regex.IsMatch(asset.Digest, @"\Asha256:[0-9a-fA-F]{64}\z") &&
+                asset.Size > 0 && asset.Size <= limit &&
+                Uri.TryCreate(asset.Url, UriKind.Absolute, out var url) && IsHttpsHost(url, "github.com") &&
+                url.Query.Length == 0 && url.Fragment.Length == 0 &&
+                Uri.UnescapeDataString(url.AbsolutePath).Equals($"/{repository}/releases/download/{info.Tag}/{name}",
+                    StringComparison.OrdinalIgnoreCase))
+            .Select(asset => (Asset: asset, Score: score(info.Tag, asset.Name!)))
+            .Where(item => item.Score > 0)
+            .OrderByDescending(item => item.Score).ToArray();
+        if (candidates.Length == 0 || (candidates.Length > 1 && candidates[0].Score == candidates[1].Score))
+            throw new InvalidDataException("GitHub не вернул однозначный файл релиза с контрольной суммой SHA-256.");
 
-        return new(info.Tag, uri, asset.Size, Convert.FromHexString(asset.Digest[7..]));
+        var selected = candidates[0].Asset;
+        return new(info.Tag, new Uri(selected.Url!), selected.Size, Convert.FromHexString(selected.Digest![7..]));
     }
 
     public async Task DownloadAsync(ReleaseAsset asset, string destination, CancellationToken token)
     {
-        using var deadline = Deadline(token, 90);
+        using var deadline = Deadline(token, 180);
         using var response = await GetAssetAsync(asset.Uri, deadline.Token);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength is long contentLength && contentLength != asset.Size)
-            throw new InvalidDataException("Размер ZIP отличается от указанного в релизе.");
+            throw new InvalidDataException("Размер файла отличается от указанного в релизе.");
 
         await using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
         await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
@@ -79,7 +111,17 @@ public sealed class FlowsealSource : IDisposable
         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         await CopyLimitedAsync(input, output, asset.Size, sha, deadline.Token);
         if (output.Length != asset.Size || !CryptographicOperations.FixedTimeEquals(sha.GetHashAndReset(), asset.Sha256))
-            throw new InvalidDataException("Контрольная сумма ZIP не совпала со значением GitHub.");
+            throw new InvalidDataException("Контрольная сумма файла не совпала со значением GitHub.");
+    }
+
+    public static bool IsNewer(string tag, string? installed)
+    {
+        if (installed is null)
+            return true;
+        if (Version.TryParse(tag.TrimStart('v', 'V'), out var latest) &&
+            Version.TryParse(installed.TrimStart('v', 'V'), out var current))
+            return latest > current;
+        return !string.Equals(tag, installed, StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<HttpResponseMessage> GetAssetAsync(Uri uri, CancellationToken token)
@@ -197,7 +239,12 @@ public sealed class ReleaseStore(string root, FlowsealSource source)
     public async Task<ReleaseAsset?> CheckUpdateAsync(Release? current, CancellationToken token)
     {
         var asset = await source.LatestAsync(token).ConfigureAwait(false);
-        return string.Equals(current?.Root, Destination(asset), StringComparison.OrdinalIgnoreCase) ? null : asset;
+        if (current is null)
+            return asset;
+        if (string.Equals(current.Root, Destination(asset), StringComparison.OrdinalIgnoreCase))
+            return null;
+        return string.Equals(current.Tag, asset.Tag, StringComparison.OrdinalIgnoreCase) ||
+            FlowsealSource.IsNewer(asset.Tag, current.Tag) ? asset : null;
     }
 
     private string Destination(ReleaseAsset asset) => Path.Combine(root, $"release-{asset.Key}");
@@ -309,12 +356,12 @@ public sealed class ReleaseStore(string root, FlowsealSource source)
 
     public static string LocateRelease(string destination)
     {
-        if (File.Exists(Path.Combine(destination, "bin", "winws.exe")))
-            return destination;
-
-        var candidates = Directory.EnumerateDirectories(destination)
-            .Where(directory => File.Exists(Path.Combine(directory, "bin", "winws.exe")))
+        var roots = new[] { destination }.Concat(Directory.EnumerateDirectories(destination, "*",
+            new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 3 }))
+            .Where(directory => ProfileCatalog.ExecutableAt(directory) is not null &&
+                Directory.Exists(Path.Combine(directory, "lists")) && Directory.EnumerateFiles(directory, "*.bat").Any())
             .ToArray();
-        return candidates.Length == 1 ? candidates[0] : throw new InvalidDataException("В ZIP не найден каталог Flowseal.");
+        return roots.Length == 1 ? roots[0] :
+            throw new InvalidDataException("В ZIP не найден однозначный каталог Flowseal для Windows. Текущая версия сохранена.");
     }
 }

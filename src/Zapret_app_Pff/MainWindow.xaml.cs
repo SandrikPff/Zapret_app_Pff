@@ -35,7 +35,16 @@ public partial class MainWindow : Window, IDisposable
     private string _status = "Подготовка…";
     private string? _pendingAccent;
     private string? _availableFlowseal;
-    private UpdateNotice? _updateNotice;
+    private readonly Dictionary<string, UpdateNotice> _updateNotices = new();
+    private readonly Dictionary<string, string> _dismissedNotices = new();
+    private readonly bool _resumeProxy;
+    private readonly TelegramProxy _proxy;
+    private readonly DispatcherTimer _healthTimer = new() { Interval = TimeSpan.FromSeconds(12) };
+    private DateTimeOffset _lastRecovery = DateTimeOffset.MinValue;
+    private bool _healthChecking;
+    private int _discordFailures;
+    private bool _retrySweep;
+    private bool _retrySweepFull;
     private bool _painted;
     private bool _exiting;
     private bool _disposed;
@@ -48,11 +57,17 @@ public partial class MainWindow : Window, IDisposable
     private int _tested;
     private int _sweepTotal;
 
-    public MainWindow(bool trayOnly)
+    public MainWindow(bool trayOnly, bool resumeConnection, bool resumeProxy)
     {
         _store = new(Path.Combine(WindowsTools.Home, "flowseal"), _source);
         _prefs = (LocalFiles.ReadJson<Preferences>(_windows.SettingsPath) ?? new()).Normalize();
-        _autoConnectPending = trayOnly && _prefs.AutoConnect;
+        _resumeProxy = resumeProxy;
+#if UPDATE_TEST
+        if (!_prefs.UpdateTestInitialized)
+            Save(_prefs with { AutoUpdate = false, AutoUpdateApp = false });
+#endif
+        _proxy = new(Path.Combine(_windows.Data, "tg-ws"), _source);
+        _autoConnectPending = resumeConnection || (trayOnly && _prefs.AutoConnect);
 
         InitializeComponent();
         Theme.Apply(_prefs);
@@ -61,6 +76,7 @@ public partial class MainWindow : Window, IDisposable
         _accentSaveTimer.Tick += (_, _) => CommitAccent();
         SyncStartupFields();
         SyncFilterFields();
+        SyncProxyFields();
         _painted = true;
 
         var resource = Application.GetResourceStream(new Uri("Assets/Pilot.ico", UriKind.Relative))!;
@@ -74,22 +90,39 @@ public partial class MainWindow : Window, IDisposable
         _trayTest = new Forms.ToolStripMenuItem("Тест лучшего", null, async (_, _) => await ManualSweepAsync());
         trayMenu.Items.Add(_trayPower);
         trayMenu.Items.Add(_trayTest);
+        trayMenu.Items.Add("Открыть Telegram через TG WS", null, (_, _) => OpenTelegram());
         trayMenu.Items.Add(new Forms.ToolStripSeparator());
         trayMenu.Items.Add("Выход", null, async (_, _) => await ExitAsync());
         _tray = new Forms.NotifyIcon { Icon = _trayIcon, Text = WindowsTools.ProductName, ContextMenuStrip = trayMenu, Visible = true };
-        _tray.DoubleClick += (_, _) => ShowFromTray();
+        _tray.MouseClick += (_, args) =>
+        {
+            if (args.Button != Forms.MouseButtons.Left)
+                return;
+            if (_proxy.Running)
+                OpenTelegram();
+            else
+                ShowFromTray();
+        };
 
         _engine.ProcessExited += process => Dispatcher.InvokeAsync(() =>
         {
-            if (!_exiting && _activity is null && _engine.SetExited(process) is { } error)
+            if (!_exiting && _activity is null)
             {
+                var previous = _engine.Active;
+                var release = _engine.ActiveRelease;
+                if (_engine.SetExited(process) is not { } error)
+                    return;
                 _windows.Log(error);
                 SetStatus(error);
+                if (_prefs.AutoRecover && _followBest && !_autoPaused && previous is not null && release is not null &&
+                    DateTimeOffset.UtcNow - _lastRecovery >= TimeSpan.FromMinutes(2))
+                    _ = RunAsync(token => RecoverConnectionAsync(release, previous, token));
             }
         });
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         _timer.Tick += async (_, _) => await AutomaticTickAsync();
+        _healthTimer.Tick += async (_, _) => await MonitorConnectionAsync();
         Refresh();
     }
 
@@ -106,10 +139,14 @@ public partial class MainWindow : Window, IDisposable
             string? updateWarning = null;
             if (_release is null)
                 _lastAttempt = DateTimeOffset.UtcNow;
-            try { await UpdateAsync(token); }
-            catch (Exception ex) when (!token.IsCancellationRequested && _release is not null)
+            try
             {
-                updateWarning = $"Проверка обновления Flowseal не завершилась. Используется {_release.Tag}.";
+                await PrepareUpdateTestAsync(token);
+                await UpdateAsync(token);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested)
+            {
+                updateWarning = _release is null ? UserError(ex) : $"Проверка обновления Flowseal не завершилась. Используется {_release.Tag}.";
                 _windows.Log(ex.ToString());
             }
             if (_release is not null)
@@ -123,11 +160,16 @@ public partial class MainWindow : Window, IDisposable
             }
             if (updateWarning is not null && !_stopRequested)
                 SetStatus(updateWarning);
+
+            await InitializeComponentsAsync(token);
         }
         finally
         {
             if (!_exiting)
+            {
                 _timer.Start();
+                _healthTimer.Start();
+            }
         }
     });
 
@@ -197,6 +239,7 @@ public partial class MainWindow : Window, IDisposable
         _availableFlowseal = asset?.Tag;
         if (asset is null)
         {
+            CloseNotice("flowseal");
             if (installRequested)
                 SetStatus($"Flowseal {previousRelease!.Tag} уже актуален.");
             return;
@@ -216,18 +259,18 @@ public partial class MainWindow : Window, IDisposable
 
             var previous = _engine.Active;
             var activeRelease = _engine.ActiveRelease;
+            var linked = replacement.Profiles.FirstOrDefault(profile => profile.Id == previous?.Id)
+                ?? replacement.Profiles[0];
+            var restarting = false;
             try
             {
+                _windows.PrepareLists(replacement, _prefs.Filters);
+                await WinwsEngine.ValidateAsync(replacement, linked, _prefs.Filters, _windows.Overlay, token);
                 if (previous is not null)
                 {
+                    restarting = true;
                     await _engine.StopAsync();
-                    var linked = replacement.Profiles.FirstOrDefault(profile => profile.Id == previous.Id)
-                        ?? replacement.Profiles[0];
-                    await StartAsync(replacement, linked, _prefs.Filters, token);
-                }
-                else
-                {
-                    _windows.PrepareLists(replacement, _prefs.Filters);
+                    await _engine.StartAsync(replacement, linked, _prefs.Filters, _windows.Overlay, token);
                 }
 
                 token.ThrowIfCancellationRequested();
@@ -235,13 +278,16 @@ public partial class MainWindow : Window, IDisposable
             }
             catch
             {
-                await RestoreConnectionAsync(activeRelease, previous);
+                if (restarting)
+                    await RestoreConnectionAsync(activeRelease, previous);
+                else if (activeRelease is not null)
+                    _windows.PrepareLists(activeRelease, _prefs.Filters);
                 throw;
             }
         }
-        catch (Exception) when (previousRelease is not null && !token.IsCancellationRequested)
+        catch (Exception ex) when (!token.IsCancellationRequested)
         {
-            OfferUpdate(asset, previousRelease.Tag);
+            OfferUpdate(asset, previousRelease?.Tag, UserError(ex));
             throw;
         }
 
@@ -250,61 +296,78 @@ public partial class MainWindow : Window, IDisposable
         ResetRanking();
         SyncFakeFields();
         SetStatus($"Установлен Flowseal {replacement.Tag}.");
+        CloseNotice("flowseal");
         if (previousRelease is not null)
-            ShowUpdateNotice("Flowseal обновился", $"Установлена версия {replacement.Tag}.", update: null);
+            ShowUpdateNotice("flowseal", "installed-" + asset.Key, "Flowseal обновился",
+                $"Установлена версия {replacement.Tag}.", update: null);
     }
 
-    private void OfferUpdate(ReleaseAsset asset, string installed)
+    private void OfferUpdate(ReleaseAsset asset, string? installed, string? error = null)
     {
-        if (_exiting || _prefs.NotifiedFlowsealRelease == asset.Key)
-            return;
-
-        ShowUpdateNotice("Вышел новый релиз Flowseal", $"Доступна версия {asset.Tag}. Сейчас установлена {installed}.", InstallFromNoticeAsync);
-        try { Save(_prefs with { NotifiedFlowsealRelease = asset.Key }); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _windows.Log(ex.Message);
-        }
+        var message = installed is null ? $"Доступна версия {asset.Tag}." :
+            $"Доступна версия {asset.Tag}. Сейчас установлена {installed}.";
+        if (error is not null)
+            message += " " + error;
+        ShowUpdateNotice("flowseal", asset.Key, "Релиз Flowseal", message,
+            () => AfterActivityAsync(token => UpdateAsync(token, installRequested: true)), replace: error is not null);
     }
 
-    private void ShowUpdateNotice(string title, string message, Func<Task>? update)
+    private void ShowUpdateNotice(string component, string key, string title, string message, Func<Task>? update,
+        bool replace = false)
     {
-        if (_exiting)
+        if (_exiting || _prefs.DisableUpdateNotices || _dismissedNotices.GetValueOrDefault(component) == key ||
+            (_updateNotices.ContainsKey(component) && !replace))
             return;
 
-        _updateNotice?.Close();
+        CloseNotice(component);
         var notice = new UpdateNotice(title, message, update);
-        _updateNotice = notice;
+        _updateNotices[component] = notice;
         notice.Closed += (_, _) =>
         {
-            if (ReferenceEquals(_updateNotice, notice))
-                _updateNotice = null;
+            if (_updateNotices.TryGetValue(component, out var current) && ReferenceEquals(current, notice))
+            {
+                _updateNotices.Remove(component);
+                _dismissedNotices[component] = key;
+            }
+            PlaceNotices();
         };
         notice.Show();
+        PlaceNotices();
     }
 
-    private async Task InstallFromNoticeAsync()
+    private void CloseNotice(string component)
     {
-        // Startup can be testing strategies while the notification is visible.
+        if (_updateNotices.Remove(component, out var notice))
+            notice.Close();
+    }
+
+    private void PlaceNotices()
+    {
+        var bottom = SystemParameters.WorkArea.Bottom - 20;
+        foreach (var notice in _updateNotices.Values.Reverse())
+            bottom = notice.Place(bottom);
+    }
+
+    private async Task AfterActivityAsync(Func<CancellationToken, Task> action)
+    {
         while (!_exiting && _activity is { } current)
             await current.Completion;
-
         if (!_exiting)
-            await RunAsync(token => UpdateAsync(token, installRequested: true));
+            await RunAsync(action);
     }
 
     private async Task AutomaticTickAsync()
     {
         var needsInstall = _release is null && (_prefs.AutoUpdate || _autoConnectPending);
         if (_activity is not null || _exiting || _autoPaused ||
-            (!needsInstall && !_autoConnectPending && !_prefs.AutoTest) ||
-            DateTimeOffset.UtcNow - _lastAttempt < RetryInterval ||
+            (!needsInstall && !_autoConnectPending && !_prefs.AutoTest && !_retrySweep) ||
+            (!_retrySweep && DateTimeOffset.UtcNow - _lastAttempt < RetryInterval) ||
             !NetworkInterface.GetIsNetworkAvailable())
             return;
 
         if (_release is null && !needsInstall)
             return;
-        if (_release is not null && RankingIsFresh() && !_autoConnectPending)
+        if (_release is not null && !_retrySweep && (_engine.IsRunning || (RankingIsFresh() && !_autoConnectPending)))
             return;
 
         await RunAsync(async token =>
@@ -314,13 +377,21 @@ public partial class MainWindow : Window, IDisposable
                 await UpdateAsync(token);
             if (_autoConnectPending && RankingIsFresh() && BestProfile() is { } cached)
                 await ConnectAsync(cached, automatic: true, token);
-            else if (_autoConnectPending || _prefs.AutoTest)
-                await SweepAsync(_autoConnectPending, token);
+            else if (_autoConnectPending || _prefs.AutoTest || _retrySweep)
+            {
+                var retry = _retrySweep;
+                var full = retry && _retrySweepFull;
+                _retrySweep = false;
+                await SweepAsync(_autoConnectPending, token, full, retryOnNetworkChange: !retry);
+            }
         });
     }
 
-    private Task ManualSweepAsync(bool full = false) =>
-        RunAsync(token => SweepAsync(_autoConnectPending, token, full));
+    private Task ManualSweepAsync(bool full = false) => RunAsync(token =>
+    {
+        _retrySweep = false;
+        return SweepAsync(_autoConnectPending, token, full);
+    });
 
     private bool RankingIsFresh()
     {
@@ -330,7 +401,7 @@ public partial class MainWindow : Window, IDisposable
             _ranking.NetworkKey == Benchmarks.NetworkKey();
     }
 
-    private async Task SweepAsync(bool connectAfter, CancellationToken token, bool full = false)
+    private async Task SweepAsync(bool connectAfter, CancellationToken token, bool full = false, bool retryOnNetworkChange = true)
     {
         var release = _release ?? throw new InvalidOperationException("Сначала установите Flowseal.");
         _lastAttempt = DateTimeOffset.UtcNow;
@@ -371,7 +442,13 @@ public partial class MainWindow : Window, IDisposable
 
             token.ThrowIfCancellationRequested();
             if (network != Benchmarks.NetworkKey() || filterKey != FilterKey())
-                throw new InvalidOperationException("Сеть или параметры фильтра изменились во время теста. Запустите его ещё раз.");
+            {
+                _retrySweep = retryOnNetworkChange;
+                _retrySweepFull = full;
+                SetStatus(_retrySweep ? "Сеть изменилась. Проверка повторится автоматически." :
+                    "Сеть снова изменилась. Проверьте подключение и повторите тест.");
+                return;
+            }
 
             var combined = quick ? new Dictionary<string, ProfileResult>(oldResults, StringComparer.OrdinalIgnoreCase) : newResults;
             if (quick)
@@ -476,6 +553,7 @@ public partial class MainWindow : Window, IDisposable
         if (_engine.Active is not null || _sweepHadConnection)
         {
             _autoPaused = true;
+            _retrySweep = false;
             _autoConnectPending = false;
             _stopRequested = true;
             var current = _activity;
@@ -511,6 +589,7 @@ public partial class MainWindow : Window, IDisposable
             await StartAsync(release, profile, _prefs.Filters, token);
             _followBest = automatic;
             _autoPaused = false;
+            _discordFailures = 0;
             _autoConnectPending = false;
             SetStatus($"Подключено · {profile.Name}.");
         }
@@ -606,6 +685,8 @@ public partial class MainWindow : Window, IDisposable
         _trayTest.Enabled = TestButton.IsEnabled;
         _tray.Text = active is not null ? $"{WindowsTools.ProductName} · {active.Name[..Math.Min(60, active.Name.Length)]}" : WindowsTools.ProductName;
         OperationalSettings.IsEnabled = !busy;
+        ProxyControls.IsEnabled = !busy;
+        RefreshProxyState();
         FlowsealUpdateText.Visibility = _availableFlowseal is null || _release is null ? Visibility.Collapsed : Visibility.Visible;
         FlowsealUpdateText.Text = _availableFlowseal is { } tag ? $"Доступен Flowseal {tag}." : "";
         EmptyProfiles.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
@@ -650,6 +731,11 @@ public partial class MainWindow : Window, IDisposable
     private void SyncStartupFields()
     {
         AutoUpdateChoice.IsChecked = _prefs.AutoUpdate;
+        AppAutoChoice.IsChecked = _prefs.AutoUpdateApp;
+        ProxyAutoChoice.IsChecked = _prefs.AutoUpdateProxy;
+        ProxyStartChoice.IsChecked = _prefs.StartProxyWithApp;
+        NoticesOffChoice.IsChecked = _prefs.DisableUpdateNotices;
+        RecoverChoice.IsChecked = _prefs.AutoRecover;
         AutoTestChoice.IsChecked = _prefs.AutoTest;
         TrayChoice.IsChecked = _prefs.StartInTray;
         ConnectChoice.IsChecked = _prefs.AutoConnect;
@@ -668,7 +754,10 @@ public partial class MainWindow : Window, IDisposable
         {
             var old = _prefs;
             var next = old with { StartInTray = startInTray, AutoConnect = autoConnect,
-                AutoUpdate = AutoUpdateChoice.IsChecked == true, AutoTest = AutoTestChoice.IsChecked == true };
+                AutoUpdate = AutoUpdateChoice.IsChecked == true, AutoTest = AutoTestChoice.IsChecked == true,
+                AutoUpdateApp = AppAutoChoice.IsChecked == true, AutoUpdateProxy = ProxyAutoChoice.IsChecked == true,
+                StartProxyWithApp = ProxyStartChoice.IsChecked == true, DisableUpdateNotices = NoticesOffChoice.IsChecked == true,
+                AutoRecover = RecoverChoice.IsChecked == true };
             if (next.StartInTray != old.StartInTray)
                 await _windows.ConfigureTaskAsync(next.StartInTray, token);
             try
@@ -680,6 +769,11 @@ public partial class MainWindow : Window, IDisposable
                 if (next.StartInTray != old.StartInTray)
                     await _windows.ConfigureTaskAsync(old.StartInTray, CancellationToken.None);
                 throw;
+            }
+            if (_prefs.DisableUpdateNotices)
+            {
+                foreach (var component in _updateNotices.Keys.ToArray())
+                    CloseNotice(component);
             }
             if (!_prefs.AutoConnect)
                 _autoConnectPending = false;
@@ -699,6 +793,7 @@ public partial class MainWindow : Window, IDisposable
         ExtraDomainsField.Text = _prefs.Filters.ExtraDomains;
         ExcludedDomainsField.Text = _prefs.Filters.ExcludedDomains;
         ExcludedNetworksField.Text = _prefs.Filters.ExcludedNetworks;
+        YouTubeWsChoice.IsChecked = _prefs.Filters.YouTubeWs;
         SyncFakeFields();
     }
 
@@ -731,7 +826,8 @@ public partial class MainWindow : Window, IDisposable
             GameFake = (GameFakeChoice.SelectedItem as FakeChoice)?.Name ?? "",
             ExtraDomains = ExtraDomainsField.Text,
             ExcludedDomains = ExcludedDomainsField.Text,
-            ExcludedNetworks = ExcludedNetworksField.Text
+            ExcludedNetworks = ExcludedNetworksField.Text,
+            YouTubeWs = YouTubeWsChoice.IsChecked == true
         };
         await ChangeFiltersAsync(options, null, token);
         SyncFilterFields();
@@ -906,9 +1002,9 @@ public partial class MainWindow : Window, IDisposable
     {
         if (!_painted)
             return;
-        var settings = SettingsNav.IsChecked == true;
-        SettingsPage.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
-        DashboardPage.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
+        SettingsPage.Visibility = ReferenceEquals(sender, SettingsNav) ? Visibility.Visible : Visibility.Collapsed;
+        DashboardPage.Visibility = ReferenceEquals(sender, StrategiesNav) ? Visibility.Visible : Visibility.Collapsed;
+        ProxyPage.Visibility = ReferenceEquals(sender, ProxyNav) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void ConnectRowClick(object sender, RoutedEventArgs e)
@@ -922,7 +1018,11 @@ public partial class MainWindow : Window, IDisposable
     private async void FullTestClick(object sender, RoutedEventArgs e) => await ManualSweepAsync(full: true);
     private async void UpdateClick(object sender, RoutedEventArgs e) =>
         await RunAsync(token => UpdateAsync(token, installRequested: true));
-    private void CancelClick(object sender, RoutedEventArgs e) => _activity?.Cancellation.Cancel();
+    private void CancelClick(object sender, RoutedEventArgs e)
+    {
+        _retrySweep = false;
+        _activity?.Cancellation.Cancel();
+    }
     private void MinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void MaximizeClick(object sender, RoutedEventArgs e) =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -972,7 +1072,10 @@ public partial class MainWindow : Window, IDisposable
         _exiting = true;
         _timer.Stop();
         _accentSaveTimer.Stop();
-        _updateNotice?.Close();
+        _healthTimer.Stop();
+        foreach (var component in _updateNotices.Keys.ToArray())
+            CloseNotice(component);
+        _proxy.Dispose();
         _activity?.Cancellation.Cancel();
         _tray.Visible = false;
         _tray.ContextMenuStrip?.Dispose();

@@ -2,15 +2,14 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Threading;
 
 namespace ZapretAppPff;
 
 public partial class UpdateNotice : Window
 {
-    private readonly DispatcherTimer _timer;
     private readonly Func<Task>? _update;
     private bool _dismissing;
+    private bool _updating;
 
     public UpdateNotice(string title, string message, Func<Task>? update)
     {
@@ -21,29 +20,33 @@ public partial class UpdateNotice : Window
         Message.Text = message;
         Actions.Visibility = update is null ? Visibility.Collapsed : Visibility.Visible;
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(update is null ? 6 : 14) };
-        _timer.Tick += (_, _) =>
-        {
-            if (!IsMouseOver && !IsKeyboardFocusWithin)
-                Dismiss();
-        };
         Loaded += (_, _) =>
         {
-            var workArea = SystemParameters.WorkArea;
-            Left = Math.Max(workArea.Left, workArea.Right - ActualWidth - 12);
-            Top = Math.Max(workArea.Top, workArea.Bottom - ActualHeight - 20);
             Animate(opacity: 1, offset: 0, milliseconds: 220);
-            _timer.Start();
         };
     }
 
     private async void UpdateClick(object sender, RoutedEventArgs e)
     {
-        if (_dismissing || _update is null)
+        if (_dismissing || _updating || _update is null)
             return;
 
-        Dismiss();
-        await _update();
+        _updating = true;
+        InstallButton.IsEnabled = false;
+        try { await _update(); }
+        finally
+        {
+            _updating = false;
+            InstallButton.IsEnabled = true;
+        }
+    }
+
+    public double Place(double bottom)
+    {
+        var area = SystemParameters.WorkArea;
+        Left = Math.Max(area.Left, area.Right - ActualWidth - 12);
+        Top = Math.Max(area.Top, bottom - ActualHeight);
+        return Top - 8;
     }
 
     private void DismissClick(object sender, RoutedEventArgs e) => Dismiss();
@@ -64,7 +67,6 @@ public partial class UpdateNotice : Window
             return;
 
         _dismissing = true;
-        _timer.Stop();
         IsHitTestVisible = false;
         Animate(opacity: 0, offset: 10, milliseconds: 180, completed: Close);
     }
@@ -85,7 +87,6 @@ public partial class UpdateNotice : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        _timer.Stop();
         BeginAnimation(OpacityProperty, null);
         base.OnClosed(e);
     }

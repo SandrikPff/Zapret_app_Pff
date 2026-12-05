@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist')
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot 'dist'),
+    [switch]$UpdateTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,7 +18,9 @@ $launcher = Join-Path $stage 'installer'
 try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     $app = Join-Path $PSScriptRoot 'src/Zapret_app_Pff/Zapret_app_Pff.csproj'
-    & $dotnet publish $app -c Release -r win-x64 --self-contained true -o $publish
+    $appArgs = @('publish', $app, '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-o', $publish)
+    if ($UpdateTest) { $appArgs += '-p:UpdateTest=true' }
+    & $dotnet @appArgs
     if ($LASTEXITCODE -ne 0) { throw 'Windows application build failed.' }
 
     $notices = Join-Path $publish 'licenses'
