@@ -7,6 +7,10 @@ namespace ZapretAppPff;
 public partial class MainWindow
 {
     private static readonly string AppVersion = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+    private static readonly TimeSpan AppUpdateRetry = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan AppUpdateInterval = TimeSpan.FromHours(1);
+    private DateTimeOffset _lastAppCheck;
+    private DateTimeOffset _nextAppCheck;
     private string UpdateDirectory => Path.Combine(_windows.Data, "app-updates");
     private string? _failedAppUpdateTag;
     private string ReceiptPath => Path.Combine(UpdateDirectory, "pending.json");
@@ -65,7 +69,7 @@ public partial class MainWindow
                 if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out _))
                     TryDeleteUpdateFile(file);
         }
-        try { await CheckAppAsync(false, token); }
+        try { await CheckAppAsync(false, token, startup: true); }
         catch (Exception ex) when (!token.IsCancellationRequested) { _windows.Log($"Zapret_app_Pff: {ex}"); }
     }
 
@@ -105,19 +109,36 @@ public partial class MainWindow
         catch (UnauthorizedAccessException ex) { _windows.Log(ex.Message); }
     }
 
-    private async Task CheckAppAsync(bool manual, CancellationToken token)
+    private Task AutomaticAppCheckAsync(bool fromTray = false)
     {
+        var now = DateTimeOffset.UtcNow;
+        if (_exiting || _activity is not null || !_prefs.AutoUpdateApp ||
+            (fromTray ? now - _lastAppCheck < TimeSpan.FromMinutes(2) : now < _nextAppCheck))
+            return Task.CompletedTask;
+
+        return RunAsync(token => CheckAppAsync(false, token));
+    }
+
+    private async Task CheckAppAsync(bool manual, CancellationToken token, bool startup = false)
+    {
+        _lastAppCheck = DateTimeOffset.UtcNow;
+        _nextAppCheck = _lastAppCheck + AppUpdateRetry;
         var asset = await _source.LatestAppAsync(token);
         if (!FlowsealSource.IsNewer(asset.Tag, AppVersion))
         {
+            _nextAppCheck = DateTimeOffset.UtcNow + AppUpdateInterval;
             if (manual)
                 SetStatus($"Zapret_app_Pff {AppVersion} уже актуален.");
             return;
         }
 
         if (!manual && asset.Tag == _failedAppUpdateTag)
+        {
+            _nextAppCheck = DateTimeOffset.UtcNow + AppUpdateInterval;
             return;
-        if (manual || _prefs.AutoUpdateApp)
+        }
+        var inUse = _engine.IsRunning || _proxy.Running;
+        if (manual || (_prefs.AutoUpdateApp && (startup || !inUse)))
         {
             try
             {
@@ -134,8 +155,11 @@ public partial class MainWindow
                 return;
             }
         }
+        if (!_prefs.AutoUpdateApp)
+            _nextAppCheck = DateTimeOffset.UtcNow + AppUpdateInterval;
         ShowUpdateNotice("app", asset.Key, "Вышел новый Zapret_app_Pff",
-            $"Доступна версия {asset.Tag}. Сейчас установлена {AppVersion}.",
+            $"Доступна версия {asset.Tag}. Сейчас установлена {AppVersion}." +
+            (_prefs.AutoUpdateApp && inUse ? " Автоустановка начнётся после отключения или при новом запуске." : ""),
             () => AfterActivityAsync(ct => CheckAppAsync(true, ct)));
     }
 

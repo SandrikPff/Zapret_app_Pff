@@ -60,6 +60,8 @@ public partial class App : Application
 
             if (!trayOnly)
                 window.Show();
+            else
+                _ = window.ShowIfTrayUnavailableAsync();
             _ = window.InitializeAsync();
         }
         catch (Exception ex)

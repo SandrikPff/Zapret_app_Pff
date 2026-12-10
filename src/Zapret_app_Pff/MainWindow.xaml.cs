@@ -21,7 +21,7 @@ public partial class MainWindow : Window, IDisposable
     private readonly ReleaseStore _store;
     private readonly DispatcherTimer _timer;
     private readonly DispatcherTimer _accentSaveTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private readonly Forms.NotifyIcon _tray;
+    private readonly TrayIcon _tray;
     private readonly Icon _trayIcon;
     private readonly Forms.ToolStripMenuItem _trayPower;
     private readonly Forms.ToolStripMenuItem _trayTest;
@@ -93,11 +93,9 @@ public partial class MainWindow : Window, IDisposable
         trayMenu.Items.Add("Открыть Telegram через TG WS", null, (_, _) => OpenTelegram());
         trayMenu.Items.Add(new Forms.ToolStripSeparator());
         trayMenu.Items.Add("Выход", null, async (_, _) => await ExitAsync());
-        _tray = new Forms.NotifyIcon { Icon = _trayIcon, Text = WindowsTools.ProductName, ContextMenuStrip = trayMenu, Visible = true };
-        _tray.MouseClick += (_, args) =>
+        _tray = new TrayIcon(_trayIcon, trayMenu);
+        _tray.Activated += () =>
         {
-            if (args.Button != Forms.MouseButtons.Left)
-                return;
             if (_proxy.Running)
                 OpenTelegram();
             else
@@ -107,7 +105,11 @@ public partial class MainWindow : Window, IDisposable
         _engine.ProcessExited += () => Dispatcher.InvokeAsync(HandleWinwsExit);
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        _timer.Tick += async (_, _) => await AutomaticTickAsync();
+        _timer.Tick += async (_, _) =>
+        {
+            await AutomaticAppCheckAsync();
+            await AutomaticTickAsync();
+        };
         Refresh();
     }
 
@@ -777,6 +779,8 @@ public partial class MainWindow : Window, IDisposable
             }
             if (!_prefs.AutoConnect)
                 _autoConnectPending = false;
+            if (_prefs.AutoUpdateApp && !old.AutoUpdateApp)
+                _nextAppCheck = DateTimeOffset.UtcNow;
             if (_prefs.AutoTest && !old.AutoTest)
                 _autoPaused = false;
             SetStatus("Параметры запуска сохранены.");
@@ -1026,16 +1030,33 @@ public partial class MainWindow : Window, IDisposable
     private void MinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     private void MaximizeClick(object sender, RoutedEventArgs e) =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-    private void CloseClick(object sender, RoutedEventArgs e) => Hide();
+    private void CloseClick(object sender, RoutedEventArgs e) => HideToTray();
+
+    private void HideToTray()
+    {
+        if (_tray.EnsureRegistered())
+            Hide();
+        else
+            WindowState = WindowState.Minimized;
+    }
+
+    internal async Task ShowIfTrayUnavailableAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        if (!_exiting && !IsVisible && !_tray.EnsureRegistered())
+            ShowFromTray();
+    }
 
     public void ShowFromTray()
     {
         if (_exiting)
             return;
+        _tray.EnsureRegistered();
         Show();
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
         Activate();
+        _ = AutomaticAppCheckAsync(fromTray: true);
     }
 
     protected override void OnClosing(CancelEventArgs e)
@@ -1043,7 +1064,7 @@ public partial class MainWindow : Window, IDisposable
         if (!_exiting)
         {
             e.Cancel = true;
-            Hide();
+            HideToTray();
         }
         base.OnClosing(e);
     }
@@ -1076,8 +1097,6 @@ public partial class MainWindow : Window, IDisposable
             CloseNotice(component);
         _proxy.Dispose();
         _activity?.Cancellation.Cancel();
-        _tray.Visible = false;
-        _tray.ContextMenuStrip?.Dispose();
         _tray.Dispose();
         _trayIcon.Dispose();
         _engine.Dispose();
