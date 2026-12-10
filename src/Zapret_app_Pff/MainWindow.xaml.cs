@@ -39,10 +39,6 @@ public partial class MainWindow : Window, IDisposable
     private readonly Dictionary<string, string> _dismissedNotices = new();
     private readonly bool _resumeProxy;
     private readonly TelegramProxy _proxy;
-    private readonly DispatcherTimer _healthTimer = new() { Interval = TimeSpan.FromSeconds(12) };
-    private DateTimeOffset _lastRecovery = DateTimeOffset.MinValue;
-    private bool _healthChecking;
-    private int _discordFailures;
     private bool _retrySweep;
     private bool _retrySweepFull;
     private bool _painted;
@@ -108,25 +104,10 @@ public partial class MainWindow : Window, IDisposable
                 ShowFromTray();
         };
 
-        _engine.ProcessExited += process => Dispatcher.InvokeAsync(() =>
-        {
-            if (!_exiting && _activity is null)
-            {
-                var previous = _engine.Active;
-                var release = _engine.ActiveRelease;
-                if (_engine.SetExited(process) is not { } error)
-                    return;
-                _windows.Log(error);
-                SetStatus(error);
-                if (_prefs.AutoRecover && _followBest && !_autoPaused && previous is not null && release is not null &&
-                    DateTimeOffset.UtcNow - _lastRecovery >= TimeSpan.FromMinutes(2))
-                    _ = RunAsync(token => RecoverConnectionAsync(release, previous, token));
-            }
-        });
+        _engine.ProcessExited += () => Dispatcher.InvokeAsync(HandleWinwsExit);
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         _timer.Tick += async (_, _) => await AutomaticTickAsync();
-        _healthTimer.Tick += async (_, _) => await MonitorConnectionAsync();
         Refresh();
     }
 
@@ -184,10 +165,7 @@ public partial class MainWindow : Window, IDisposable
         finally
         {
             if (!_exiting)
-            {
                 _timer.Start();
-                _healthTimer.Start();
-            }
         }
     });
 
@@ -227,11 +205,7 @@ public partial class MainWindow : Window, IDisposable
             _activity = null;
             if (!_exiting)
             {
-                if (_engine.ReapExited() is { } error)
-                {
-                    _windows.Log(error);
-                    SetStatus(error);
-                }
+                HandleWinwsExit();
                 Refresh();
             }
         }
@@ -385,7 +359,9 @@ public partial class MainWindow : Window, IDisposable
 
         if (_release is null && !needsInstall)
             return;
-        if (_release is not null && !_retrySweep && (_engine.IsRunning || (RankingIsFresh() && !_autoConnectPending)))
+        if (_release is not null &&
+            !ConnectionPolicy.CanTestInBackground(_engine.Active is not null || _engine.IsRunning,
+                _retrySweep, !_retrySweep && RankingIsFresh(), _autoConnectPending))
             return;
 
         await RunAsync(async token =>
@@ -408,6 +384,8 @@ public partial class MainWindow : Window, IDisposable
     private Task ManualSweepAsync(bool full = false) => RunAsync(token =>
     {
         _retrySweep = false;
+        if (_engine.Active is { } active)
+            _windows.Log($"Пользователь запустил тест при активной стратегии {active.Name}.");
         return SweepAsync(_autoConnectPending, token, full);
     });
 
@@ -607,7 +585,7 @@ public partial class MainWindow : Window, IDisposable
             await StartAsync(release, profile, _prefs.Filters, token);
             _followBest = automatic;
             _autoPaused = false;
-            _discordFailures = 0;
+            _lastEngineRestart = DateTimeOffset.MinValue;
             _autoConnectPending = false;
             SetStatus($"Подключено · {profile.Name}.");
         }
@@ -622,6 +600,7 @@ public partial class MainWindow : Window, IDisposable
     {
         _windows.PrepareLists(release, filters);
         await _engine.StartAsync(release, profile, filters, _windows.Overlay, token);
+        _windows.Log($"Запущена стратегия {profile.Name} · Flowseal {release.Tag}.");
     }
 
     private void RestoreRanking()
@@ -696,6 +675,9 @@ public partial class MainWindow : Window, IDisposable
         PowerButton.IsEnabled = canStop || (ready && !busy);
         TestButton.IsEnabled = ready && !busy;
         FullTestButton.IsEnabled = TestButton.IsEnabled;
+        TestButton.ToolTip = active is null ? "Перепроверить стратегии с лучшими результатами" :
+            "Ручной тест переключает стратегии и может прервать звонок или демонстрацию.";
+        FullTestButton.ToolTip = active is null ? "Проверить все стратегии Flowseal" : TestButton.ToolTip;
         CancelButton.Visibility = _sweep ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.IsEnabled = _activity?.Cancellation.IsCancellationRequested == false;
         _trayPower.Text = (string)PowerButton.Content;
@@ -1090,7 +1072,6 @@ public partial class MainWindow : Window, IDisposable
         _exiting = true;
         _timer.Stop();
         _accentSaveTimer.Stop();
-        _healthTimer.Stop();
         foreach (var component in _updateNotices.Keys.ToArray())
             CloseNotice(component);
         _proxy.Dispose();

@@ -129,6 +129,20 @@ try
     Require(FlowsealSource.IsNewer("v2.0.0", "1.10.4") && !FlowsealSource.IsNewer("v1.0.6", "1.1.0"),
         "update versions are compared numerically");
 
+    Require(!ConnectionPolicy.CanTestInBackground(strategyActive: true, retryQueued: true,
+        rankingFresh: false, autoConnectPending: true), "a queued retry cannot interrupt a running strategy");
+    Require(!ConnectionPolicy.CanTestInBackground(strategyActive: true, retryQueued: false,
+        rankingFresh: false, autoConnectPending: false), "an expired ranking cannot interrupt a running strategy");
+    Require(ConnectionPolicy.CanTestInBackground(strategyActive: false, retryQueued: true,
+        rankingFresh: true, autoConnectPending: false), "a queued retry runs after the strategy stops");
+    Require(ConnectionPolicy.CanTestInBackground(strategyActive: false, retryQueued: false,
+        rankingFresh: true, autoConnectPending: true), "a disconnected startup can use its saved best strategy");
+    var crashTime = DateTimeOffset.UtcNow;
+    Require(ConnectionPolicy.CanRestartAfterExit(crashTime, DateTimeOffset.MinValue) &&
+        !ConnectionPolicy.CanRestartAfterExit(crashTime, crashTime.AddSeconds(-10)) &&
+        ConnectionPolicy.CanRestartAfterExit(crashTime, crashTime.AddMinutes(-2)),
+        "a repeated crash is rate limited after the first restart");
+
     Release? release = null;
     if (args is ["--upstream"] or ["--windows-upstream"])
     {

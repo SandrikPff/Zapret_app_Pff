@@ -11,7 +11,7 @@ public sealed class WinwsEngine : IDisposable
     private Process? _process;
     private Queue<string>? _output;
 
-    public event Action<Process>? ProcessExited;
+    public event Action? ProcessExited;
     public Profile? Active { get; private set; }
     public Release? ActiveRelease { get; private set; }
     public int? Id => _process?.Id;
@@ -19,12 +19,7 @@ public sealed class WinwsEngine : IDisposable
 
     public string? ReapExited()
     {
-        return _process is { HasExited: true } process ? SetExited(process) : null;
-    }
-
-    public string? SetExited(Process process)
-    {
-        if (!ReferenceEquals(_process, process))
+        if (_process is not { HasExited: true } process)
             return null;
 
         var error = ExitError() ?? "Winws завершился.";
@@ -113,7 +108,7 @@ public sealed class WinwsEngine : IDisposable
         }
         process.OutputDataReceived += Capture;
         process.ErrorDataReceived += Capture;
-        process.Exited += (_, _) => ProcessExited?.Invoke(process);
+        process.Exited += (_, _) => ProcessExited?.Invoke();
 
         try
         {

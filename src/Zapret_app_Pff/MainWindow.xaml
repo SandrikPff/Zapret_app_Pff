@@ -393,10 +393,10 @@
                                 <TextBlock Text="Восстановление связи" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
                                 <DockPanel>
                                     <CheckBox x:Name="RecoverChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
-                                        AutomationProperties.Name="Быстро переключать стратегию при сбое Discord"/>
+                                        AutomationProperties.Name="Перезапускать Winws после сбоя"/>
                                     <StackPanel Margin="0,0,12,0">
-                                        <TextBlock Text="Быстро переключать стратегию при сбое Discord" TextWrapping="Wrap"/>
-                                        <TextBlock Text="В автоматическом режиме проверяет до трёх запасных стратегий при сбое."
+                                        <TextBlock Text="Перезапускать Winws после сбоя" TextWrapping="Wrap"/>
+                                        <TextBlock Text="Если процесс завершился, приложение повторно запускает ту же стратегию."
                                             TextWrapping="Wrap" Style="{StaticResource MutedText}" FontSize="12" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </DockPanel>

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Net;
 using System.Net.Http;
 using System.Net.NetworkInformation;
 using System.Security.Cryptography;
@@ -58,18 +57,6 @@ public static class Benchmarks
 
     public static async Task<ProfileResult> RunAsync(Profile profile, CancellationToken token)
     {
-        var ports = await ProbeAsync(Endpoints, token);
-        return new(profile.Id, ports);
-    }
-
-    public static async Task<bool> DiscordRespondsAsync(CancellationToken token) =>
-        (await ProbeAsync(Endpoints.Take(2), token)).Any(port => port.Passed);
-
-    public static async Task<bool> InternetRespondsAsync(CancellationToken token) =>
-        (await ProbeAsync([new Uri("https://www.msftconnecttest.com/connecttest.txt")], token)).Any(port => port.Passed);
-
-    private static async Task<PortResult[]> ProbeAsync(IEnumerable<Uri> endpoints, CancellationToken token)
-    {
         using var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
@@ -79,7 +66,8 @@ public static class Benchmarks
             MaxResponseHeadersLength = 32
         };
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        return await Task.WhenAll(endpoints.Select(uri => CheckPortAsync(client, uri, token)));
+        var ports = await Task.WhenAll(Endpoints.Select(uri => CheckPortAsync(client, uri, token)));
+        return new(profile.Id, ports);
     }
 
     private static async Task<PortResult> CheckPortAsync(HttpClient client, Uri uri, CancellationToken token)
