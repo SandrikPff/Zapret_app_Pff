@@ -105,11 +105,7 @@ public partial class MainWindow : Window, IDisposable
         _engine.ProcessExited += () => Dispatcher.InvokeAsync(HandleWinwsExit);
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        _timer.Tick += async (_, _) =>
-        {
-            await AutomaticAppCheckAsync();
-            await AutomaticTickAsync();
-        };
+        _timer.Tick += async (_, _) => await AutomaticTickAsync();
         Refresh();
     }
 
@@ -779,8 +775,6 @@ public partial class MainWindow : Window, IDisposable
             }
             if (!_prefs.AutoConnect)
                 _autoConnectPending = false;
-            if (_prefs.AutoUpdateApp && !old.AutoUpdateApp)
-                _nextAppCheck = DateTimeOffset.UtcNow;
             if (_prefs.AutoTest && !old.AutoTest)
                 _autoPaused = false;
             SetStatus("Параметры запуска сохранены.");
@@ -1056,7 +1050,6 @@ public partial class MainWindow : Window, IDisposable
         if (WindowState == WindowState.Minimized)
             WindowState = WindowState.Normal;
         Activate();
-        _ = AutomaticAppCheckAsync(fromTray: true);
     }
 
     protected override void OnClosing(CancelEventArgs e)

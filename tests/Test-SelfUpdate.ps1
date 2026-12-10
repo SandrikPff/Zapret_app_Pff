@@ -72,15 +72,17 @@ try {
     }
     Write-Host "Started with installed version $initial."
     if ($manual) {
-        (Wait-ForExitEvent).Dispose()
         $previousProcess = Get-AppProcess
         if (!$previousProcess) {
-            throw 'The previous version must be running to test recovery without its tray menu.'
+            throw 'The previous version did not start.'
+        }
+        $request = Wait-ForExitEvent
+        try { [void]$request.Set() }
+        finally { $request.Dispose() }
+        if (!$previousProcess.WaitForExit(25000)) {
+            throw 'The previous version did not exit.'
         }
         Invoke-Installer (Resolve-Path -LiteralPath $CandidateInstaller).Path
-        if (!$previousProcess.HasExited) {
-            throw 'The installer did not close the previous version.'
-        }
     }
 
     $deadline = (Get-Date).AddMinutes(4)
@@ -109,7 +111,7 @@ try {
         throw 'The upgrade did not retain the saved preferences.'
     }
     if ($manual) {
-        Write-Host "Manual upgrade passed. The installer closed the running app and relaunched version $expected."
+        Write-Host "Manual upgrade passed. The installer launched version $expected with the saved preferences."
         & (Join-Path $PSScriptRoot 'Test-Tray.ps1') -Executable $installed -Process $running
     }
     else {

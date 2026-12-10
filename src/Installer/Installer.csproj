@@ -7,7 +7,7 @@
     <RootNamespace>ZapretAppPff.Installer</RootNamespace>
     <ApplicationIcon>../Zapret_app_Pff/Assets/Pilot.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.1.4</Version>
+    <Version>1.1.5</Version>
     <Company>Zapret_app_Pff</Company>
     <Product>Zapret_app_Pff</Product>
     <Description>Zapret_app_Pff Setup for Windows x64</Description>

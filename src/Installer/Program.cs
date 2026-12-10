@@ -14,14 +14,11 @@ namespace ZapretAppPff.Installer
     {
         private const string Product = InstallationRegistration.Product;
         private const string PayloadName = "ZapretAppPff.Installation.zip";
-        private const string AppMutex = @"Global\Zapret_app_Pff";
-        private const string ExitEvent = @"Global\Zapret_app_Pff.Exit";
 
         [STAThread]
         private static int Main(string[] args)
         {
             var relaunchOnFailure = false;
-            var automatic = args.Length > 0;
             var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             var root = Path.Combine(programFiles, Product);
             try
@@ -29,12 +26,12 @@ namespace ZapretAppPff.Installer
                 if (!Environment.Is64BitOperatingSystem)
                     throw new PlatformNotSupportedException("Требуется Windows 10 или 11 x64.");
 
-                // Older app versions can launch setup from the directory it must replace.
-                Directory.SetCurrentDirectory(programFiles);
-                if (automatic)
+                if (args.Length > 0)
                 {
                     if (args.Length < 2 || args[0] != "--wait-pid" || !int.TryParse(args[1], out var pid) || pid <= 0)
                         throw new InvalidOperationException("Некорректные параметры обновления.");
+                    // Older app versions launch the setup from the directory it must replace.
+                    Directory.SetCurrentDirectory(programFiles);
                     Process previous;
                     try { previous = Process.GetProcessById(pid); }
                     catch (ArgumentException) { previous = null; }
@@ -59,13 +56,20 @@ namespace ZapretAppPff.Installer
                         RejectLink(root);
                         var app = Path.Combine(root, "app");
                         RejectLink(app);
-                        Install(root, app, ref relaunchOnFailure);
+                        Install(root, app);
                         var executable = Path.Combine(app, Product + ".exe");
                         var maintenance = Path.Combine(root, InstallationRegistration.UninstallerName);
                         RejectLink(maintenance);
                         File.Copy(Path.Combine(app, InstallationRegistration.UninstallerName), maintenance, overwrite: true);
                         InstallationRegistration.Register(root, executable);
-                        LaunchApp(app, args);
+                        using (Process.Start(new ProcessStartInfo(executable)
+                        {
+                            WorkingDirectory = app,
+                            Arguments = RelaunchArguments(args),
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        }))
+                        { }
                     }
                     finally
                     {
@@ -77,32 +81,25 @@ namespace ZapretAppPff.Installer
             catch (Exception ex)
             {
                 if (relaunchOnFailure)
-                {
                     LogUpdateFailure(root, ex);
-                    try
-                    {
-                        LaunchApp(Path.Combine(root, "app"), args);
-                        if (automatic)
-                            return 1;
-                    }
-                    catch (Exception restartError) { LogUpdateFailure(root, restartError); }
-                }
                 MessageBox.Show("Не удалось установить или запустить приложение.\n\n" + ex.Message,
                     Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (relaunchOnFailure)
+                {
+                    try
+                    {
+                        var app = Path.Combine(root, "app");
+                        using (Process.Start(new ProcessStartInfo(Path.Combine(app, Product + ".exe"))
+                        {
+                            WorkingDirectory = app,
+                            Arguments = RelaunchArguments(args),
+                            UseShellExecute = false
+                        })) { }
+                    }
+                    catch (Exception) { }
+                }
                 return 1;
             }
-        }
-
-        private static void LaunchApp(string app, string[] args)
-        {
-            using (Process.Start(new ProcessStartInfo(Path.Combine(app, Product + ".exe"))
-            {
-                WorkingDirectory = app,
-                Arguments = RelaunchArguments(args),
-                UseShellExecute = false,
-                CreateNoWindow = true
-            }))
-            { }
         }
 
         private static void LogUpdateFailure(string root, Exception error)
@@ -130,12 +127,11 @@ namespace ZapretAppPff.Installer
             return result.TrimStart();
         }
 
-        private static void Install(string root, string app, ref bool relaunchOnFailure)
+        private static void Install(string root, string app)
         {
             var executable = Path.Combine(app, Product + ".exe");
             var version = Assembly.GetExecutingAssembly().GetName().Version;
             var installed = File.Exists(executable);
-            var upgrade = false;
             if (installed)
             {
                 RejectLink(executable);
@@ -143,9 +139,12 @@ namespace ZapretAppPff.Installer
                 var installedVersion = new Version(file.FileMajorPart, file.FileMinorPart, file.FileBuildPart, file.FilePrivatePart);
                 if (installedVersion > version)
                     return;
-                upgrade = installedVersion < version;
-                if (!upgrade && AppIsOpen())
+                if (AppIsOpen())
+                {
+                    if (installedVersion < version)
+                        throw new InvalidOperationException("Выберите «Выход» в меню значка Zapret_app_Pff в трее, затем запустите новый установщик.");
                     return;
+                }
             }
 
             using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadName))
@@ -172,9 +171,6 @@ namespace ZapretAppPff.Installer
                         throw new InvalidDataException("Установщик повреждён.");
                     File.WriteAllText(Path.Combine(stage, "payload.sha256"), checksum);
 
-                    if (upgrade && RequestAppExit())
-                        relaunchOnFailure = true;
-
                     if (Directory.Exists(backup))
                     {
                         if (!Directory.Exists(app))
@@ -183,7 +179,7 @@ namespace ZapretAppPff.Installer
                             Directory.Delete(backup, true);
                     }
                     if (Directory.Exists(app))
-                        MoveAfterExit(app, backup);
+                        Directory.Move(app, backup);
                     try { Directory.Move(stage, app); }
                     catch
                     {
@@ -203,57 +199,10 @@ namespace ZapretAppPff.Installer
         private static bool AppIsOpen()
         {
             Mutex mutex;
-            if (!Mutex.TryOpenExisting(AppMutex, out mutex))
+            if (!Mutex.TryOpenExisting("Global\\" + Product, out mutex))
                 return false;
             using (mutex)
                 return true;
-        }
-
-        private static bool RequestAppExit()
-        {
-            if (!Mutex.TryOpenExisting(AppMutex, out var instance))
-                return false;
-
-            using (instance)
-            {
-                if (WaitForMutex(instance, TimeSpan.Zero))
-                {
-                    instance.ReleaseMutex();
-                    return false;
-                }
-
-                if (!EventWaitHandle.TryOpenExisting(ExitEvent, out var request))
-                    throw new InvalidOperationException("Не удалось открыть запрос выхода Zapret_app_Pff. Закройте приложение и повторите установку.");
-                using (request)
-                    request.Set();
-
-                if (!WaitForMutex(instance, TimeSpan.FromSeconds(25)))
-                    throw new InvalidOperationException("Zapret_app_Pff ещё завершает работу. Повторите установку.");
-                instance.ReleaseMutex();
-                return true;
-            }
-        }
-
-        private static bool WaitForMutex(Mutex mutex, TimeSpan timeout)
-        {
-            try { return mutex.WaitOne(timeout); }
-            catch (AbandonedMutexException) { return true; }
-        }
-
-        private static void MoveAfterExit(string source, string destination)
-        {
-            for (var attempt = 0; ; attempt++)
-            {
-                try
-                {
-                    Directory.Move(source, destination);
-                    return;
-                }
-                catch (Exception ex) when (attempt < 8 && (ex is IOException || ex is UnauthorizedAccessException))
-                {
-                    Thread.Sleep(250);
-                }
-            }
         }
 
         private static void Unpack(Stream payload, string stage)

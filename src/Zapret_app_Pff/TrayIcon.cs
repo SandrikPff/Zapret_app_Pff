@@ -64,10 +64,10 @@ internal sealed class TrayIcon : IDisposable
     public bool EnsureRegistered()
     {
         var taskbar = FindWindow("Shell_TrayWnd", null);
-        if (_registered && taskbar == _taskbar)
+        var data = Data();
+        if (_registered && taskbar == _taskbar && Shell_NotifyIcon(Modify, ref data))
             return true;
 
-        var data = Data();
         _taskbar = taskbar;
         _registered = taskbar != 0 && Shell_NotifyIcon(Add, ref data);
         _timer.Interval = TimeSpan.FromSeconds(_registered ? 15 : 2);
