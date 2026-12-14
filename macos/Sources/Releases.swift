@@ -144,7 +144,8 @@ enum Releases {
         case .engine:
             let archives = assets.filter {
                 let name = $0.name.lowercased()
-                return name.hasSuffix(".tar.gz") && !["openwrt", "linux", "windows", "android", "freebsd"].contains(where: name.contains)
+                return [".tar.gz", ".tar.xz", ".zip"].contains(where: name.hasSuffix)
+                    && !["openwrt", "linux", "windows", "android", "freebsd"].contains(where: name.contains)
             }
             return archives.first(where: { $0.name == "zapret-\(tag).tar.gz" })
                 ?? archives.first(where: { $0.name.lowercased().contains("mac") || $0.name.lowercased().contains("darwin") })
@@ -186,7 +187,7 @@ enum Releases {
               try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize == release.asset.size else {
             throw AppError("Размер или адрес полученного файла отличается от релиза GitHub.")
         }
-        let path = directory.appendingPathComponent(release.product == .engine ? "zapret.tar.gz" : "app.dmg")
+        let path = directory.appendingPathComponent(release.product == .engine ? "zapret-archive" : "app.dmg")
         // Move before leaving URLSession's temporary download scope.
         try Storage.files.moveItem(at: temporary, to: path)
         let expected = release.asset.digest?.lowercased()
@@ -305,12 +306,15 @@ enum Releases {
         }
         guard candidates.count == 1, let bundle = Bundle(url: candidates[0]), let exe = bundle.executableURL,
               Storage.files.isExecutableFile(atPath: exe.path),
-              isUniversalMachO(try Data(contentsOf: exe, options: .mappedIfSafe)),
-              tag == nil || compare(
-                bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
-                Product.application.display(tag ?? "")
-              ) == .orderedSame else {
+              isUniversalMachO(try Data(contentsOf: exe, options: .mappedIfSafe)) else {
             throw AppError("В образе не найдено ожидаемое приложение для Apple Silicon и Intel.")
+        }
+        if let tag {
+            let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            guard let version, versionComponents(version) != nil,
+                  compare(version, Product.application.display(tag)) == .orderedSame else {
+                throw AppError("Версия приложения в образе отличается от релиза GitHub.")
+            }
         }
         try await Command.checked("/usr/bin/codesign",
             ["--verify", "--deep", "--strict", candidates[0].path], description: "Ошибка проверки пакета приложения")

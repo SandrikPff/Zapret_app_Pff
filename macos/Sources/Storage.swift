@@ -19,7 +19,14 @@ struct AppError: LocalizedError {
 enum Storage {
     static let files = FileManager.default
     static let support = files.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    static let directory = support.appendingPathComponent(appName, isDirectory: true)
+    static let directory: URL = {
+        #if ZAPRET_TEST
+        if let location = ProcessInfo.processInfo.environment["ZAPRET_SMOKE_HOME"] {
+            return URL(fileURLWithPath: location, isDirectory: true)
+        }
+        #endif
+        return support.appendingPathComponent(appName, isDirectory: true)
+    }()
     static let prefs = directory.appendingPathComponent("settings.json")
     static let proxySnapshot = directory.appendingPathComponent("system-proxy.json")
     static let log = directory.appendingPathComponent("pilot.log")

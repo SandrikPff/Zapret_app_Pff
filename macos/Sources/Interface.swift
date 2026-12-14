@@ -4,14 +4,10 @@ import SwiftUI
 struct Palette {
     let light: Bool
     let accent: Color
-    let bright: Double
-    let saturation: Double
 
     init(_ prefs: Preferences) {
         light = prefs.light
         accent = Color(hue: prefs.hue, saturation: prefs.saturation, brightness: prefs.brightness)
-        bright = prefs.brightness
-        saturation = prefs.saturation
     }
 
     var ink: Color { light ? Color(rgb: 0x26221F) : Color(rgb: 0xFAF8F8) }
@@ -441,6 +437,10 @@ struct MainView: View {
                     Text(notice.detail).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
                     if notice.update != nil {
                         HStack {
+                            if let release = notice.update {
+                                Link("Релиз", destination: release.product.releaseURL(release.tag))
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
                             Spacer()
                             Button("Позже") { model.dismiss(notice) }
                                 .buttonStyle(ActionStyle(palette: palette))

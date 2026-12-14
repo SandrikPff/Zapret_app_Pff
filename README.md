@@ -4,13 +4,23 @@
 
 # Zapret_app_Pff
 
-**Выбор и проверка стратегий Flowseal в одном окне Windows**
+**Выбор, проверка и запуск стратегий zapret в одном окне**
 
 [![Скачать установщик](https://img.shields.io/badge/Скачать-EXE%20для%20Windows%20x64-E5484D?style=for-the-badge&logo=github)](https://github.com/SandrikPff/Zapret_app_Pff/releases/latest/download/Zapret_app_Pff.exe)
+[![Скачать для macOS](https://img.shields.io/badge/Скачать-DMG%20для%20macOS-E5484D?style=for-the-badge&logo=apple)](https://github.com/SandrikPff/Zapret_app_Pff/releases/download/macos-v1.0.0/Zapret_app_Pff-macOS.dmg)
 [![Релизы](https://img.shields.io/github/v/release/SandrikPff/Zapret_app_Pff?style=for-the-badge)](https://github.com/SandrikPff/Zapret_app_Pff/releases)
 [![Лицензия MIT](https://img.shields.io/badge/Лицензия-MIT-30363D?style=for-the-badge)](LICENSE)
 
 </div>
+
+| Система | Движок | Установка |
+| --- | --- | --- |
+| Windows 10 22H2 и Windows 11 x64 | Flowseal с Winws или Winws2 | [Скачать EXE](https://github.com/SandrikPff/Zapret_app_Pff/releases/latest/download/Zapret_app_Pff.exe) |
+| macOS 13 Ventura и новее, Apple Silicon и Intel | zapret tpws и TG WS Proxy от Flowseal | [Скачать DMG](https://github.com/SandrikPff/Zapret_app_Pff/releases/download/macos-v1.0.0/Zapret_app_Pff-macOS.dmg) · [Инструкция для Mac](macos/README.md) |
+
+На macOS приложение подбирает стратегии TCP через локальный SOCKS5. TG WS Proxy устанавливается из официального универсального образа Flowseal. [Движок zapret](https://github.com/bol-van/zapret) · [TG WS Proxy](https://github.com/Flowseal/tg-ws-proxy)
+
+## Windows
 
 Zapret_app_Pff — независимый графический интерфейс для Windows-сборки Flowseal. Он загружает стратегии Flowseal, проверяет доступность Discord и YouTube и показывает, какая стратегия лучше работает в текущей сети. [Исходный проект Flowseal](https://github.com/Flowseal/zapret-discord-youtube)
 

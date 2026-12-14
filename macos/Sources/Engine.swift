@@ -239,7 +239,10 @@ final class SocksRelay {
         func start(on queue: DispatchQueue) {
             for connection in [client, upstream] {
                 connection.stateUpdateHandler = { [weak self] state in
-                    if case .failed = state { self?.close() }
+                    switch state {
+                    case .failed, .waiting: self?.close()
+                    default: break
+                    }
                 }
                 connection.start(queue: queue)
             }
