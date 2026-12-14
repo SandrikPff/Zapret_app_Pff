@@ -70,13 +70,14 @@ struct Smoke {
         let engine = try RunningEngine(executable: Product.engine.executable, strategy: Strategy.all[0], exclusions: [])
         defer { engine.stop() }
         try await engine.ready()
-        try await checkSocks(port: engine.port, label: "tpws")
+        try await checkSocks(port: engine.port, option: "--socks5", label: "tpws")
         let port = try unusedPort()
         let relay = try SocksRelay(backendPort: engine.port, port: port)
         defer { relay.stop() }
         try await relay.start()
         try expect(isListening(port), "Relay must listen on its requested loopback port")
-        try await checkSocks(port: port, label: "loopback SOCKS relay")
+        try await checkSocks(port: port, option: "--socks5-hostname", label: "SOCKS5 with app DNS")
+        try await checkSocks(port: port, option: "--socks4a", label: "SOCKS4a with app DNS")
         print("Official tpws \(release.tag), \(Strategy.all.count) profiles and HTTPS through SOCKS passed.")
 
         let telegram = try await Releases.latest(.telegram)
@@ -85,9 +86,9 @@ struct Smoke {
         print("Installed Flowseal TG WS Proxy \(telegram.tag).")
     }
 
-    private static func checkSocks(port: UInt16, label: String) async throws {
+    private static func checkSocks(port: UInt16, option: String, label: String) async throws {
         let result = try await Command.run("/usr/bin/curl", [
-            "-q", "--noproxy", "", "--socks5-hostname", "127.0.0.1:\(port)",
+            "-q", "--noproxy", "", option, "127.0.0.1:\(port)",
             "--verbose", "--head", "--fail", "--connect-timeout", "6", "--max-time", "10",
             "https://api.github.com/"
         ])

@@ -19,7 +19,7 @@ struct Strategy: Identifiable, Equatable {
 
     func arguments(port: UInt16, exclusions: [String]) -> [String] {
         let filter = exclusions.isEmpty ? [] : ["--hostlist-exclude-domains=" + exclusions.joined(separator: ",")]
-        var args = ["--socks", "--bind-addr=127.0.0.1", "--port=\(port)", "--filter-tcp=80"] + filter + http
+        var args = ["--socks", "--bind-addr=127.0.0.1", "--port=\(port)", "--no-resolve", "--filter-tcp=80"] + filter + http
         if !tls.isEmpty { args += ["--new", "--filter-tcp=443"] + filter + tls }
         return args
     }
@@ -83,7 +83,7 @@ enum Engine {
     }
 
     private static func check(port: UInt16, target: String) async -> TargetResult {
-        let args = ["-q", "--noproxy", "", "--socks5-hostname", "127.0.0.1:\(port)",
+        let args = ["-q", "--noproxy", "", "--socks5", "127.0.0.1:\(port)",
             "--silent", "--head", "--output", "/dev/null", "--connect-timeout", "1.9", "--max-time", "2.35",
             "--write-out", "%{http_code} %{time_starttransfer}", target]
         let result = try? await Command.run("/usr/bin/curl", args, stdoutOnly: true)
@@ -244,6 +244,7 @@ final class SocksRelay: @unchecked Sendable {
         let backendPort: UInt16
         var finished: (() -> Void)?
         private var sidesFinished = 0
+        private var handshake: Task<Void, Never>?
 
         init(client: NWConnection, upstream: NWConnection, backendPort: UInt16) {
             self.client = client
@@ -261,8 +262,23 @@ final class SocksRelay: @unchecked Sendable {
                 }
                 connection.start(queue: queue)
             }
-            forward(client, to: upstream)
-            forward(upstream, to: client)
+            handshake = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    try await SocksHandshake.prepare(client: self.client, upstream: self.upstream)
+                    queue.async {
+                        guard self.finished != nil else { return }
+                        self.handshake = nil
+                        self.forward(self.client, to: self.upstream)
+                        self.forward(self.upstream, to: self.client)
+                    }
+                } catch {
+                    queue.async { self.close() }
+                }
+            }
+            queue.asyncAfter(deadline: .now() + 16) { [weak self] in
+                if let self, self.handshake != nil { self.close() }
+            }
         }
 
         private func forward(_ source: NWConnection, to destination: NWConnection) {
@@ -286,6 +302,8 @@ final class SocksRelay: @unchecked Sendable {
         func close() {
             let completion = finished
             finished = nil
+            handshake?.cancel()
+            handshake = nil
             client.cancel()
             upstream.cancel()
             completion?()
