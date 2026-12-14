@@ -25,7 +25,7 @@ struct FlowsealChannel {
         self.fd = fd
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-        fcntl(fd, F_SETFD, FD_CLOEXEC)
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
     }
 
     func send<Value: Encodable>(_ value: Value) throws {

@@ -253,13 +253,13 @@ private final class FlowsealController {
 
     private func defaultGateway() async throws -> (interface: String, mac: String) {
         let route = try await Command.run("/sbin/route", ["-n", "get", "default"])
-        func field(_ field: String) -> String? {
-            route.output.split(whereSeparator: \.isNewline).lazy
-                .map { $0.split(whereSeparator: \.isWhitespace) }
-                .first { $0.first == Substring(field + ":") && $0.count >= 2 }.map { String($0[1]) }
+        var fields: [String: String] = [:]
+        for line in route.output.split(whereSeparator: \.isNewline) {
+            let words = line.split(whereSeparator: \.isWhitespace)
+            if words.count >= 2 { fields[String(words[0])] = String(words[1]) }
         }
-        guard route.status == 0, let interface = field("interface"), !interface.hasPrefix("utun"),
-              let gateway = field("gateway"), IPv4Address(gateway) != nil else {
+        guard route.status == 0, let interface = fields["interface:"], !interface.hasPrefix("utun"),
+              let gateway = fields["gateway:"], IPv4Address(gateway) != nil else {
             throw AppError("Flowseal нужен активный IPv4-интерфейс с прямым шлюзом.")
         }
         _ = try? await Command.run("/sbin/ping", ["-n", "-c", "1", "-t", "1", gateway])
