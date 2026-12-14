@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Network
 
@@ -111,14 +112,10 @@ final class RunningEngine {
         process.standardInput = FileHandle.nullDevice
         // Route only startup errors to the log. No requests or payloads are logged.
         process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
         if (try? Storage.prepare()) != nil {
-            if !Storage.files.fileExists(atPath: Storage.log.path) {
-                Storage.files.createFile(atPath: Storage.log.path, contents: nil, attributes: [.posixPermissions: 0o600])
-            }
-            if let log = try? FileHandle(forWritingTo: Storage.log) {
-                try? log.seekToEnd()
-                process.standardError = log
-            }
+            let log = open(Storage.log.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, mode_t(0o600))
+            if log >= 0 { process.standardError = FileHandle(fileDescriptor: log, closeOnDealloc: true) }
         }
         try process.run()
     }
@@ -142,13 +139,14 @@ final class RunningEngine {
     }
 }
 
-// One stable SOCKS endpoint. Existing streams keep their original upstream when strategies change.
-final class SocksRelay {
+// All relay state and connection callbacks stay on queue, including each session's state.
+final class SocksRelay: @unchecked Sendable {
     private let queue = DispatchQueue(label: appID + ".socks")
     private let listener: NWListener
     private var backendPort: UInt16
     private var sessions: [UUID: Session] = [:]
-    private var retired: [UInt16: () -> Void] = [:]
+    private var retired: [UInt16: @Sendable () -> Void] = [:]
+    private var starting: CheckedContinuation<Void, Error>?
 
     init(backendPort: UInt16, port: UInt16 = 9880) throws {
         self.backendPort = backendPort
@@ -160,19 +158,19 @@ final class SocksRelay {
     func start() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
-                var ready = false
-                self.listener.stateUpdateHandler = { state in
-                    guard !ready else { return }
+                self.starting = continuation
+                self.listener.stateUpdateHandler = { [weak self] state in
+                    guard let self, let starting = self.starting else { return }
                     switch state {
                     case .ready:
-                        ready = true
-                        continuation.resume()
+                        self.starting = nil
+                        starting.resume()
                     case .failed(let error), .waiting(let error):
-                        ready = true
-                        continuation.resume(throwing: error)
+                        self.starting = nil
+                        starting.resume(throwing: error)
                     case .cancelled:
-                        ready = true
-                        continuation.resume(throwing: CancellationError())
+                        self.starting = nil
+                        starting.resume(throwing: CancellationError())
                     default: break
                     }
                 }
@@ -199,7 +197,7 @@ final class SocksRelay {
         session.start(on: queue)
     }
 
-    func switchBackend(to port: UInt16, whenDrained finished: @escaping () -> Void) {
+    func switchBackend(to port: UInt16, whenDrained finished: @escaping @Sendable () -> Void) {
         queue.async {
             let old = self.backendPort
             self.backendPort = port
@@ -222,7 +220,7 @@ final class SocksRelay {
         }
     }
 
-    private final class Session {
+    private final class Session: @unchecked Sendable {
         let id = UUID()
         let client: NWConnection
         let upstream: NWConnection

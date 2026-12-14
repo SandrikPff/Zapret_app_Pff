@@ -168,7 +168,7 @@ final class AppModel: ObservableObject {
             notice(.init(product: .application, title: "\(appName) обновлён",
                          detail: "\(args[index + 1]) → \(appVersion)"))
             if loginEnabled {
-                try? login.unregister()
+                try? await login.unregister()
                 try? login.register()
                 refreshLogin()
             }
