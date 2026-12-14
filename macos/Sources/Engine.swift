@@ -167,7 +167,7 @@ final class SocksRelay: @unchecked Sendable {
         }
         let config = NWParameters.tcp
         config.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: localPort)
-        listener = try NWListener(using: config, on: localPort)
+        listener = try NWListener(using: config)
     }
 
     func start() async throws {

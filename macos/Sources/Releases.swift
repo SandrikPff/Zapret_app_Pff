@@ -268,6 +268,11 @@ enum Releases {
         guard probe.output.contains("--socks"), probe.output.contains("--split-pos") else {
             throw AppError("Бинарный файл tpws не прошёл проверку запуска.")
         }
+        for strategy in Strategy.all {
+            let args = ["--dry-run"] + strategy.arguments(port: 9880, exclusions: [])
+            try await Command.checked(executable.path, args,
+                description: "Версия tpws не принимает параметры стратегии \(strategy.title)")
+        }
         try Storage.write(InstalledRelease(tag: release.tag), to: staging.appendingPathComponent("release.json"))
         if let backup = try Storage.replace(Product.engine.directory, with: staging) {
             Storage.remove(backup)

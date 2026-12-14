@@ -114,7 +114,7 @@ enum SocksHandshake {
     }
 
     private static func receive(_ connection: NWConnection, count: Int) async throws -> [UInt8] {
-        try await Task.checkCancellation()
+        try Task.checkCancellation()
         return try await withCheckedThrowingContinuation { continuation in
             connection.receive(minimumIncompleteLength: count, maximumLength: count) { data, _, _, error in
                 if let error { continuation.resume(throwing: error) }
@@ -125,7 +125,7 @@ enum SocksHandshake {
     }
 
     private static func send(_ bytes: [UInt8], to connection: NWConnection) async throws {
-        try await Task.checkCancellation()
+        try Task.checkCancellation()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connection.send(content: Data(bytes), completion: .contentProcessed { error in
                 if let error { continuation.resume(throwing: error) }
