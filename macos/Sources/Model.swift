@@ -319,6 +319,7 @@ final class AppModel: ObservableObject {
         }
         let current = active
         do {
+            try legacyProxy.restore()
             let exclusions = try checkedDomains(preferences.excludedDomains)
             let mode = ipsetMode
             let network = SystemProxy.primaryServiceID ?? ""
@@ -397,6 +398,7 @@ final class AppModel: ObservableObject {
 
     private func connect(_ strategy: Strategy) async throws {
         guard let tag = Product.engine.installedTag else { throw AppError("Сначала установите ZapretMac.") }
+        try legacyProxy.restore()
         try await flowseal.activate(tag: tag, strategy: strategy, ipset: ipsetMode,
                                    exclusions: checkedDomains(preferences.excludedDomains))
         active = strategy

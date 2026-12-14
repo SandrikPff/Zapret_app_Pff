@@ -3,6 +3,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import struct
 import subprocess
@@ -46,9 +47,9 @@ def probe(url):
     return result.returncode == 0 and result.stdout != "000"
 
 
-def rules():
+def rules(detail="-sr"):
     return subprocess.check_output(
-        ["/usr/bin/sudo", "-n", "/sbin/pfctl", "-a", "com.apple/zapret-app-pff", "-sr"],
+        ["/usr/bin/sudo", "-n", "/sbin/pfctl", "-a", "com.apple/zapret-app-pff", detail],
         stderr=subprocess.DEVNULL, text=True, timeout=10,
     )
 
@@ -75,12 +76,15 @@ def main():
         status = request(connection, "start", strategy="general-simple-fake", ipset="none")
         assert status["running"], "utunws must report an active tunnel"
         active = rules()
-        assert "route-to" in active and "443" in active and str(os.getuid()) in active, active
+        assert "route-to" in active and "443" in active and " user " in active, active
         for url in urls:
             reached = probe(url)
             print(f"Browser target {url}: baseline={baseline[url]}, Flowseal={reached}")
             if baseline[url]:
                 assert reached, f"Flowseal broke access to {url}"
+        packets = [int(value) for value in re.findall(r"Packets:\s+(\d+)", rules("-vvsr"))]
+        if any(baseline.values()):
+            assert sum(packets) > 0, "The Flowseal rules must actually route browser probes"
         request(connection, "stop")
         assert not request(connection, "status")["running"]
         assert "route-to" not in rules(), "The helper must clear its own rules on stop"

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct Strategy: Identifiable, Equatable {
@@ -126,6 +127,14 @@ struct FlowsealPackage {
         guard Releases.isUniversalMachO(try Data(contentsOf: package.executable, options: .mappedIfSafe)) else {
             throw AppError("В архиве Flowseal требуется utunws для Apple Silicon и Intel.")
         }
+        if geteuid() == 0 {
+            try Storage.files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+            for entry in entries {
+                let file = root.appendingPathComponent(entry.relative)
+                try Storage.files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.deletingLastPathComponent().path)
+                try Storage.files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+            }
+        }
         try Storage.files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: package.executable.path)
         _ = try package.strategies()
         return package
@@ -139,6 +148,13 @@ struct FlowsealPackage {
             let file = listsRoot.appendingPathComponent("list-exclude-user.txt")
             let previous = try String(contentsOf: file, encoding: .utf8)
             try (previous + "\n" + exclusions.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+        }
+        if geteuid() == 0 {
+            try Storage.files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: listsRoot.path)
+            for name in Self.lists {
+                try Storage.files.setAttributes([.posixPermissions: 0o644],
+                    ofItemAtPath: listsRoot.appendingPathComponent(name).path)
+            }
         }
         let ipSet: URL
         switch mode {

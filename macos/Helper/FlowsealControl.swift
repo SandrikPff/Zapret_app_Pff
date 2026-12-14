@@ -56,16 +56,18 @@ private final class FlowsealController {
             close(fd)
             throw AppError("Flowseal уже управляется другим экземпляром Zapret_app_Pff.")
         }
-        lock = fd
         work = URL(fileURLWithPath: "/private/var/tmp", isDirectory: true)
             .appendingPathComponent("zpff-" + UUID().uuidString, isDirectory: true)
         do {
+            // utunws drops privileges after opening its tunnel, so its root-owned lists
+            // must remain readable through the private, unlisted working directory.
             try Storage.files.createDirectory(at: work, withIntermediateDirectories: false,
-                attributes: [.posixPermissions: 0o700])
+                attributes: [.posixPermissions: 0o711])
         } catch {
             close(fd)
             throw error
         }
+        lock = fd
     }
 
     deinit {
@@ -123,7 +125,8 @@ private final class FlowsealController {
 
     private func prepare(tag: String, archive: Data) async throws {
         let staged = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try Storage.files.createDirectory(at: staged, withIntermediateDirectories: false)
+        try Storage.files.createDirectory(at: staged, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o711])
         let file = staged.appendingPathComponent("archive")
         try archive.write(to: file)
         let trusted = try? Storage.read(VerifiedArchive.self, from: cache)
@@ -149,7 +152,8 @@ private final class FlowsealController {
         }
 
         let configRoot = work.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try Storage.files.createDirectory(at: configRoot, withIntermediateDirectories: false)
+        try Storage.files.createDirectory(at: configRoot, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o711])
         let config = try package.configuration(for: strategy, mode: ipset, exclusions: exclusions, in: configRoot)
         do { try await stopEngine() }
         catch { Storage.remove(configRoot); throw error }

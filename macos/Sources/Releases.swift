@@ -28,6 +28,7 @@ enum Product: String, CaseIterable, Identifiable {
 
     var installedTag: String? {
         if self == .application { return "macos-v" + appVersion }
+        if self == .engine, !Storage.files.isReadableFile(atPath: engineArchive.path) { return nil }
         guard Storage.files.isExecutableFile(atPath: executable.path) else { return nil }
         return (try? Storage.read(InstalledRelease.self, from: record))?.tag
     }
