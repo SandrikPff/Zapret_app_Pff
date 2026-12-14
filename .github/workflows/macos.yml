@@ -1,0 +1,47 @@
+name: Build macOS release
+
+on:
+  push:
+    branches:
+      - macos-port
+    tags:
+      - 'macos-v*'
+    paths:
+      - 'macos/**'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal disk image
+        shell: bash
+        run: |
+          version=1.0.0
+          if [[ "$GITHUB_REF" == refs/tags/macos-v* ]]; then
+            version="${GITHUB_REF_NAME#macos-v}"
+          fi
+          bash macos/build.sh "$version"
+      - name: Run macOS smoke tests
+        shell: bash
+        run: bash macos/Tests/run.sh
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zapret_app_Pff-macOS
+          path: |
+            dist/macos/Zapret_app_Pff-macOS.dmg
+            dist/macos/Zapret_app_Pff-macOS.dmg.sha256
+          if-no-files-found: error
+      - name: Attach to draft release
+        if: startsWith(github.ref, 'refs/tags/macos-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/macos/Zapret_app_Pff-macOS.dmg dist/macos/Zapret_app_Pff-macOS.dmg.sha256
