@@ -88,12 +88,12 @@ struct Smoke {
     private static func checkSocks(port: UInt16, label: String) async throws {
         let result = try await Command.run("/usr/bin/curl", [
             "-q", "--noproxy", "", "--socks5-hostname", "127.0.0.1:\(port)",
-            "--silent", "--show-error", "--head", "--fail", "--connect-timeout", "6", "--max-time", "10",
+            "--verbose", "--head", "--fail", "--connect-timeout", "6", "--max-time", "10",
             "https://api.github.com/"
         ])
         guard result.status == 0 else {
             let log = (try? String(contentsOf: Storage.log, encoding: .utf8)) ?? ""
-            throw AppError("\(label) HTTPS check failed with curl \(result.status). \(result.output)\n\(log.suffix(1800))")
+            throw AppError("\(label) HTTPS check failed with curl \(result.status). \(result.output)\n\(log.suffix(4800))")
         }
     }
 }

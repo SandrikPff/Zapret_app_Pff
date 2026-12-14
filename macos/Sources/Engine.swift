@@ -115,7 +115,12 @@ final class RunningEngine {
         port = try unusedPort()
         process.executableURL = executable
         process.currentDirectoryURL = executable.deletingLastPathComponent()
-        process.arguments = strategy.arguments(port: port, exclusions: exclusions)
+        var arguments = strategy.arguments(port: port, exclusions: exclusions)
+        #if ZAPRET_TEST
+        arguments.insert("--debug=@\(Storage.log.path)", at: 0)
+        arguments.insert("--debug-level=2", at: 1)
+        #endif
+        process.arguments = arguments
         process.standardInput = FileHandle.nullDevice
         // Route only startup errors to the log. No requests or payloads are logged.
         process.standardOutput = FileHandle.nullDevice
@@ -193,7 +198,9 @@ final class SocksRelay: @unchecked Sendable {
     }
 
     private func accept(_ client: NWConnection) {
-        guard sessions.count < 256, let port = NWEndpoint.Port(rawValue: backendPort) else {
+        guard case .hostPort(let peer, _) = client.endpoint,
+              peer == .ipv4(IPv4Address("127.0.0.1")!) || peer == .ipv6(IPv6Address("::ffff:127.0.0.1")!),
+              sessions.count < 256, let port = NWEndpoint.Port(rawValue: backendPort) else {
             client.cancel()
             return
         }
@@ -262,7 +269,7 @@ final class SocksRelay: @unchecked Sendable {
             source.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, end, error in
                 guard let self, self.finished != nil else { return }
                 if error != nil { self.close(); return }
-                destination.send(content: data, contentContext: end ? .finalMessage : .defaultMessage, isComplete: end,
+                destination.send(content: data, contentContext: end ? .finalMessage : .defaultMessage, isComplete: true,
                                  completion: .contentProcessed { [weak self] error in
                     guard let self, self.finished != nil else { return }
                     if error != nil { self.close(); return }
