@@ -30,13 +30,21 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Check macOS app and authorization bridge
+        shell: bash
+        run: |
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          target="$(uname -m)-apple-macos14.0"
+          xcrun clang -fsyntax-only -isysroot "$sdk" -target "$target" macos/Support/FlowsealAuthorization.c
+          xcrun swiftc -swift-version 5 -parse-as-library -typecheck -sdk "$sdk" -target "$target" \
+            -import-objc-header macos/Support/FlowsealAuthorization.h macos/Sources/*.swift
       - name: Verify the official macOS engines
         shell: bash
         run: bash macos/Tests/run.sh --upstream --network
       - name: Build universal disk image
         shell: bash
         run: |
-          version=1.1.0
+          version=1.1.1
           if [[ "$GITHUB_REF" == refs/tags/macos-v* ]]; then
             version="${GITHUB_REF_NAME#macos-v}"
           fi

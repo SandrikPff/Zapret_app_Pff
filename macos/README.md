@@ -2,7 +2,7 @@
 
 **macOS 14 Sonoma и новее · Apple Silicon и Intel**
 
-[Скачать универсальный DMG](https://github.com/SandrikPff/Zapret_app_Pff/releases/download/macos-v1.1.0/Zapret_app_Pff-macOS.dmg) · [Релиз и SHA-256](https://github.com/SandrikPff/Zapret_app_Pff/releases/tag/macos-v1.1.0)
+[Скачать универсальный DMG](https://github.com/SandrikPff/Zapret_app_Pff/releases/download/macos-v1.1.1/Zapret_app_Pff-macOS.dmg) · [Релиз и SHA-256](https://github.com/SandrikPff/Zapret_app_Pff/releases/tag/macos-v1.1.1)
 
 ## Установка
 
@@ -49,7 +49,7 @@ shasum -a 256 Zapret_app_Pff-macOS.dmg
 ```bash
 git clone https://github.com/SandrikPff/Zapret_app_Pff.git
 cd Zapret_app_Pff
-bash macos/build.sh 1.1.0
+bash macos/build.sh 1.1.1
 bash macos/Tests/run.sh
 ```
 

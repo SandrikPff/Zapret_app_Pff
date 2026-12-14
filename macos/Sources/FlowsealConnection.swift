@@ -73,14 +73,8 @@ actor FlowsealConnection {
         let uid = String(getuid())
         var file: UnsafeMutablePointer<FILE>?
         let launched = helper.path.withCString { executable in
-            guard let argument = strdup(uid) else { return errAuthorizationInternal }
-            defer { free(argument) }
-            let args: [UnsafeMutablePointer<CChar>?] = [argument, nil]
-            // The C API imports argv's entries as non-optional, but requires a null terminator.
-            return args.withUnsafeBufferPointer { buffer in
-                buffer.baseAddress!.withMemoryRebound(to: UnsafeMutablePointer<CChar>.self, capacity: buffer.count) {
-                    AuthorizationExecuteWithPrivileges(authorization, executable, [], $0, &file)
-                }
+            uid.withCString { caller in
+                StartAuthorizedFlowseal(authorization, executable, caller, &file)
             }
         }
         guard launched == errAuthorizationSuccess, let file else {

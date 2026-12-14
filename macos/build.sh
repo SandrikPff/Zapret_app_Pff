@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-version="${1:-1.1.0}"
+version="${1:-1.1.1}"
 output="${2:-$root/dist/macos}"
 if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "Expected a version in X.Y.Z format." >&2
@@ -28,8 +28,11 @@ done
 
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 for arch in arm64 x86_64; do
+    xcrun clang -c -O2 -isysroot "$sdk" -target "$arch-apple-macos14.0" \
+        "$root/macos/Support/FlowsealAuthorization.c" -o "$work/FlowsealAuthorization-$arch.o"
     xcrun swiftc -swift-version 5 -parse-as-library -O -sdk "$sdk" -target "$arch-apple-macos14.0" \
-        "$root"/macos/Sources/*.swift -o "$work/Zapret_app_Pff-$arch"
+        -import-objc-header "$root/macos/Support/FlowsealAuthorization.h" \
+        "$root"/macos/Sources/*.swift "$work/FlowsealAuthorization-$arch.o" -o "$work/Zapret_app_Pff-$arch"
     xcrun swiftc -swift-version 5 -parse-as-library -O -sdk "$sdk" -target "$arch-apple-macos14.0" \
         "$root/macos/Support/Login.swift" -o "$work/ZapretLogin-$arch"
     xcrun swiftc -swift-version 5 -parse-as-library -O -sdk "$sdk" -target "$arch-apple-macos14.0" \
