@@ -48,8 +48,8 @@ cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
 codesign --force --sign - "$login"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
-xcrun lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/Zapret_app_Pff"
-xcrun lipo -verify_arch arm64 x86_64 "$login/Contents/MacOS/ZapretLogin"
+xcrun lipo "$app/Contents/MacOS/Zapret_app_Pff" -verify_arch arm64 x86_64
+xcrun lipo "$login/Contents/MacOS/ZapretLogin" -verify_arch arm64 x86_64
 ln -s /Applications "$work/image/Applications"
 hdiutil create -quiet -ov -format UDZO -volname Zapret_app_Pff -srcfolder "$work/image" "$output/Zapret_app_Pff-macOS.dmg"
 hdiutil verify "$output/Zapret_app_Pff-macOS.dmg"
