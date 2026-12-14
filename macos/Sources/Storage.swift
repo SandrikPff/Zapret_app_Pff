@@ -92,8 +92,7 @@ struct Preferences: Codable {
     var autoUpdateTelegram = true
     var hideUpdateNotices = false
     var recoverConnection = true
-    var useSystemProxy = true
-    var networkServiceID = ""
+    var ipsetMode: IPSetMode? = nil
     var excludedDomains = ""
     var telegramAtLaunch = false
 }
@@ -147,22 +146,6 @@ func withAddress<Result>(_ address: inout sockaddr_in, _ work: (UnsafePointer<so
             work($0, socklen_t(MemoryLayout<sockaddr_in>.size))
         }
     }
-}
-
-func unusedPort() throws -> UInt16 {
-    let socketFD = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
-    guard socketFD >= 0 else { throw AppError("Не удалось создать локальный сокет.") }
-    defer { close(socketFD) }
-    var address = loopbackAddress(port: 0)
-    guard withAddress(&address, { bind(socketFD, $0, $1) }) == 0 else {
-        throw AppError("Не удалось выбрать локальный порт.")
-    }
-    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-    let result = withUnsafeMutablePointer(to: &address) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(socketFD, $0, &length) }
-    }
-    guard result == 0 else { throw AppError("Не удалось прочитать локальный порт.") }
-    return UInt16(bigEndian: address.sin_port)
 }
 
 func isListening(_ port: UInt16) -> Bool {

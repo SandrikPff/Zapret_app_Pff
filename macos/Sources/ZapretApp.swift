@@ -13,7 +13,6 @@ struct ZapretApp: App {
                 .onAppear { delegate.hideAtLogin() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     model.refreshLogin()
-                    model.refreshServices()
                 }
         }
         .defaultSize(width: 1090, height: 745)
@@ -79,7 +78,7 @@ private struct MenuContents: View {
             model.toggleConnection()
         }
         .disabled(!model.canAct)
-        Button("Тест лучшего") { model.test(full: false) }
+        Button(model.active == nil ? "Тест лучшего" : "Проверить связь") { model.test(full: false) }
             .disabled(!model.canAct)
         if model.telegramRunning { Button("Подключить TG WS в Telegram") { model.openTelegram() } }
         if !model.preferences.hideUpdateNotices && !model.notices.isEmpty {

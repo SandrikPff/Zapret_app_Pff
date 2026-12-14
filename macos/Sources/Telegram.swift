@@ -57,8 +57,8 @@ final class TelegramProxy: NSObject {
     }
 
     static func port(_ text: String) throws -> UInt16 {
-        guard let port = UInt16(text), port >= 1024, port != 9880 else {
-            throw AppError("Введите порт от 1024 до 65535. Порт 9880 используется для SOCKS.")
+        guard let port = UInt16(text), port >= 1024 else {
+            throw AppError("Введите порт от 1024 до 65535.")
         }
         return port
     }

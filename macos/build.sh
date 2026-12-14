@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-version="${1:-1.0.0}"
+version="${1:-1.1.0}"
 output="${2:-$root/dist/macos}"
 if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "Expected a version in X.Y.Z format." >&2
@@ -28,12 +28,16 @@ done
 
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 for arch in arm64 x86_64; do
-    xcrun swiftc -swift-version 5 -parse-as-library -O -sdk "$sdk" -target "$arch-apple-macos13.0" \
+    xcrun swiftc -swift-version 5 -parse-as-library -O -sdk "$sdk" -target "$arch-apple-macos14.0" \
         "$root"/macos/Sources/*.swift -o "$work/Zapret_app_Pff-$arch"
-    xcrun swiftc -swift-version 5 -parse-as-library -O -sdk "$sdk" -target "$arch-apple-macos13.0" \
+    xcrun swiftc -swift-version 5 -parse-as-library -O -sdk "$sdk" -target "$arch-apple-macos14.0" \
         "$root/macos/Support/Login.swift" -o "$work/ZapretLogin-$arch"
+    xcrun swiftc -swift-version 5 -parse-as-library -O -sdk "$sdk" -target "$arch-apple-macos14.0" \
+        "$root/macos/Sources/"{Storage,Releases,FlowsealPackage,FlowsealProtocol}.swift \
+        "$root/macos/Helper/FlowsealControl.swift" -o "$work/FlowsealControl-$arch"
 done
 xcrun lipo -create "$work/Zapret_app_Pff-arm64" "$work/Zapret_app_Pff-x86_64" -output "$app/Contents/MacOS/Zapret_app_Pff"
+xcrun lipo -create "$work/FlowsealControl-arm64" "$work/FlowsealControl-x86_64" -output "$app/Contents/MacOS/FlowsealControl"
 xcrun lipo -create "$work/ZapretLogin-arm64" "$work/ZapretLogin-x86_64" -output "$login/Contents/MacOS/ZapretLogin"
 
 iconset="$work/AppIcon.iconset"
@@ -45,11 +49,13 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
+codesign --force --sign - "$app/Contents/MacOS/FlowsealControl"
 codesign --force --sign - "$login"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 xcrun lipo "$app/Contents/MacOS/Zapret_app_Pff" -verify_arch arm64 x86_64
 xcrun lipo "$login/Contents/MacOS/ZapretLogin" -verify_arch arm64 x86_64
+xcrun lipo "$app/Contents/MacOS/FlowsealControl" -verify_arch arm64 x86_64
 ln -s /Applications "$work/image/Applications"
 hdiutil create -quiet -ov -format UDZO -volname Zapret_app_Pff -srcfolder "$work/image" "$output/Zapret_app_Pff-macOS.dmg"
 hdiutil verify "$output/Zapret_app_Pff-macOS.dmg"

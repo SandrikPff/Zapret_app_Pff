@@ -9,7 +9,7 @@ enum Product: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .engine: return "zapret · tpws"
+        case .engine: return "ZapretMac · Flowseal"
         case .application: return appName
         case .telegram: return "TG WS Proxy"
         }
@@ -17,13 +17,13 @@ enum Product: String, CaseIterable, Identifiable {
 
     var repository: String {
         switch self {
-        case .engine: return "bol-van/zapret"
+        case .engine: return "Flowseal/zapret-mac-discord-youtube"
         case .application: return "SandrikPff/Zapret_app_Pff"
         case .telegram: return "Flowseal/tg-ws-proxy"
         }
     }
 
-    var directory: URL { Storage.directory.appendingPathComponent(rawValue, isDirectory: true) }
+    var directory: URL { Storage.directory.appendingPathComponent(self == .engine ? "flowseal" : rawValue, isDirectory: true) }
     var record: URL { directory.appendingPathComponent("release.json") }
 
     var installedTag: String? {
@@ -37,9 +37,12 @@ enum Product: String, CaseIterable, Identifiable {
     }
 
     var executable: URL {
-        if self == .engine { return directory.appendingPathComponent("tpws") }
+        if self == .engine { return enginePackage.executable }
         return Bundle(url: bundle)?.executableURL ?? bundle.appendingPathComponent("Contents/MacOS/TgWsProxy")
     }
+
+    var enginePackage: FlowsealPackage { FlowsealPackage(root: directory.appendingPathComponent("Payload")) }
+    var engineArchive: URL { directory.appendingPathComponent("flowseal-archive") }
 
     func display(_ tag: String) -> String {
         tag.replacingOccurrences(of: "macos-", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
@@ -117,7 +120,7 @@ enum Releases {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        guard let http = response as? HTTPURLResponse, http.url?.host == "api.github.com", http.statusCode == 200 else {
             throw AppError("GitHub не вернул сведения о релизе \(product.title).")
         }
         let decoder = JSONDecoder()
@@ -147,7 +150,7 @@ enum Releases {
                 return [".tar.gz", ".tar.xz", ".zip"].contains(where: name.hasSuffix)
                     && !["openwrt", "linux", "windows", "android", "freebsd"].contains(where: name.contains)
             }
-            return archives.first(where: { $0.name == "zapret-\(tag).tar.gz" })
+            return archives.first(where: { $0.name == "ZapretMac-macOS-universal.zip" })
                 ?? archives.first(where: { $0.name.lowercased().contains("mac") || $0.name.lowercased().contains("darwin") })
                 ?? (archives.count == 1 ? archives.first : nil)
         case .telegram:
@@ -167,7 +170,7 @@ enum Releases {
         guard asset.browser_download_url.scheme == "https",
               asset.browser_download_url.host == "github.com",
               asset.browser_download_url.path == path,
-              asset.size > 0, asset.size <= 200_000_000,
+              asset.size > 0, asset.size <= (product == .engine ? FlowsealPackage.maxArchiveSize : 200_000_000),
               let digest = asset.digest, digest.hasPrefix("sha256:"),
               digest.count == 71,
               digest.dropFirst(7).utf8.allSatisfy({
@@ -208,26 +211,24 @@ enum Releases {
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    static func macEngineEntry(_ listing: String) throws -> String {
-        let paths = listing.split(separator: "\n").map(String.init).filter { path in
-            let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-            return parts.count >= 3 && parts.last == "tpws"
-                && parts.dropLast().contains {
-                    let name = $0.lowercased()
-                    return name.hasPrefix("mac") || name.hasPrefix("darwin") || name.hasPrefix("osx")
-                }
-                && parts.allSatisfy {
-                    !$0.isEmpty && $0 != "." && $0 != ".." && !$0.hasPrefix("-")
-                        && $0.utf8.allSatisfy {
-                            (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0)
-                                || $0 == 45 || $0 == 46 || $0 == 95
-                        }
-                }
+    static func flowsealRelease(tag: String) async throws -> AvailableRelease {
+        let product = Product.engine
+        guard versionComponents(product.display(tag)) != nil, tag.utf8.count <= 32 else {
+            throw AppError("Недопустимый номер релиза Flowseal.")
         }
-        let standard = paths.filter { $0.hasSuffix("/binaries/mac64/tpws") }
-        if standard.count == 1 { return standard[0] }
-        if paths.count == 1 { return paths[0] }
-        throw AppError("В архиве zapret не найден однозначный бинарный файл tpws для macOS.")
+        let url = URL(string: "https://api.github.com/repos/\(product.repository)/releases/tags/\(tag)")!
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.url?.host == "api.github.com", http.statusCode == 200 else {
+            throw AppError("GitHub не подтвердил релиз Flowseal \(tag).")
+        }
+        let release = try JSONDecoder().decode(GitHubRelease.self, from: data)
+        guard !release.draft, !release.prerelease, release.tag_name == tag,
+              let asset = chooseAsset(release.assets, product: product, tag: tag) else {
+            throw AppError("В релизе Flowseal отсутствует стабильный пакет macOS.")
+        }
+        try validate(asset, product: product, tag: tag)
+        return AvailableRelease(product: product, tag: tag, asset: asset)
     }
 
     static func isUniversalMachO(_ data: Data) -> Bool {
@@ -249,30 +250,21 @@ enum Releases {
         let temporary = try Storage.temporaryDirectory()
         defer { Storage.remove(temporary) }
         let archive = try await download(release, into: temporary)
-        let listing = try await Command.run("/usr/bin/tar", ["-tf", archive.path], stdoutOnly: true)
-        guard listing.status == 0 else { throw AppError("Не удалось прочитать архив zapret.") }
-        let entry = try macEngineEntry(listing.output)
-        let payload = try await Command.run("/usr/bin/tar", ["-xOf", archive.path, "--", entry], stdoutOnly: true)
-        guard payload.status == 0, isUniversalMachO(payload.data) else {
-            throw AppError("Архив не содержит универсальный tpws для Apple Silicon и Intel.")
-        }
-
         try Storage.prepare()
-        let staging = Storage.directory.appendingPathComponent(".tpws-" + UUID().uuidString)
+        let staging = Storage.directory.appendingPathComponent(".flowseal-" + UUID().uuidString)
         defer { Storage.remove(staging) }
         try Storage.files.createDirectory(at: staging, withIntermediateDirectories: false)
-        let executable = staging.appendingPathComponent("tpws")
-        try payload.data.write(to: executable)
-        try Storage.files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
-        let probe = try await Command.run(executable.path, ["--help"])
-        guard probe.output.contains("--socks"), probe.output.contains("--split-pos") else {
-            throw AppError("Бинарный файл tpws не прошёл проверку запуска.")
+        let package = try await FlowsealPackage.unpack(archive, to: staging.appendingPathComponent("Payload"))
+        for strategy in try package.strategies() {
+            let test = try Storage.temporaryDirectory()
+            defer { Storage.remove(test) }
+            let profile = try package.configuration(for: strategy, mode: .none, exclusions: [], in: test)
+            let content = try String(contentsOf: profile, encoding: .utf8)
+            try ("--dry-run\n" + content).write(to: profile, atomically: true, encoding: .utf8)
+            try await Command.checked(package.executable.path, ["@" + profile.path],
+                description: "Движок Flowseal не принимает стратегию \(strategy.title)")
         }
-        for strategy in Strategy.all {
-            let args = ["--dry-run"] + strategy.arguments(port: 9880, exclusions: [])
-            try await Command.checked(executable.path, args,
-                description: "Версия tpws не принимает параметры стратегии \(strategy.title)")
-        }
+        try Storage.files.moveItem(at: archive, to: staging.appendingPathComponent("flowseal-archive"))
         try Storage.write(InstalledRelease(tag: release.tag), to: staging.appendingPathComponent("release.json"))
         if let backup = try Storage.replace(Product.engine.directory, with: staging) {
             Storage.remove(backup)
@@ -315,6 +307,14 @@ enum Releases {
             throw AppError("В образе не найдено ожидаемое приложение для Apple Silicon и Intel.")
         }
         if let tag {
+            if let minimum = bundle.object(forInfoDictionaryKey: "LSMinimumSystemVersion") as? String,
+               let numbers = versionComponents(minimum) {
+                guard ProcessInfo.processInfo.isOperatingSystemAtLeast(.init(
+                    majorVersion: numbers[0], minorVersion: numbers.count > 1 ? numbers[1] : 0,
+                    patchVersion: numbers.count > 2 ? numbers[2] : 0)) else {
+                    throw AppError("Для новой версии приложения нужна macOS \(minimum) или новее.")
+                }
+            }
             let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             guard let version, versionComponents(version) != nil,
                   compare(version, Product.application.display(tag)) == .orderedSame else {

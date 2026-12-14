@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import Network
 import ServiceManagement
 
 struct UpdateNotice: Identifiable {
@@ -15,7 +14,6 @@ struct UpdateNotice: Identifiable {
 @MainActor
 final class AppModel: ObservableObject {
     static let shared = AppModel()
-    static let socksPort: UInt16 = 9880
 
     @Published var preferences = Preferences() {
         didSet {
@@ -36,7 +34,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var versions: [Product: String] = [:]
     @Published private(set) var updates: [Product: AvailableRelease] = [:]
     @Published private(set) var notices: [UpdateNotice] = []
-    @Published private(set) var services: [NetworkService] = []
+    @Published private(set) var strategies: [Strategy] = []
     @Published private(set) var loginEnabled = false
     @Published private(set) var loginPending = false
     @Published private(set) var telegramRunning = false
@@ -49,12 +47,10 @@ final class AppModel: ObservableObject {
         case settings = "Настройки"
     }
 
-    private let proxy = SystemProxy()
+    private let legacyProxy = SystemProxy()
+    private let flowseal = FlowsealConnection()
     private let telegram = TelegramProxy()
     private let login = SMAppService.loginItem(identifier: loginItemID)
-    private var engine: RunningEngine?
-    private var relay: SocksRelay?
-    private var draining: [UInt16: RunningEngine] = [:]
     private var monitoring: Task<Void, Never>?
     private var started = false
     private var failures = 0
@@ -65,12 +61,19 @@ final class AppModel: ObservableObject {
     private(set) var relaunching = false
     let trayLaunch = ProcessInfo.processInfo.arguments.contains("--tray")
 
-    var ranked: [StrategyResult] { Engine.rank(history?.results ?? []) }
+    var ranked: [StrategyResult] {
+        guard let history, history.tag == Product.engine.installedTag, history.ipset == ipsetMode else { return [] }
+        return Engine.rank(history.results)
+    }
     var best: Strategy? {
         guard let first = ranked.first(where: { $0.passed > 0 }) else { return nil }
-        return Strategy.all.first { $0.id == first.id }
+        return strategies.first { $0.id == first.id }
     }
 
+    var ipsetMode: IPSetMode { preferences.ipsetMode ?? .none }
+    var defaultStrategy: Strategy? {
+        strategies.first { $0.id == "general-simple-fake" } ?? strategies.first
+    }
     var engineVersion: String { versions[.engine] ?? "—" }
     var telegramVersion: String { versions[.telegram] ?? "—" }
     var canAct: Bool { work == nil }
@@ -85,7 +88,6 @@ final class AppModel: ObservableObject {
         }
         history = try? Storage.read(TestHistory.self, from: historyFile)
         syncVersions()
-        refreshServices()
         refreshLogin()
         telegramSettings = (try? TelegramProxy.settings()) ?? TelegramSettings()
         telegram.onOpenFailed = { [weak self] in self?.telegramStatus = "Не удалось открыть Telegram." }
@@ -95,8 +97,6 @@ final class AppModel: ObservableObject {
             Task { @MainActor in self?.syncTelegram() }
         }
     }
-
-    func refreshServices() { services = SystemProxy.services() }
 
     func refreshLogin() {
         loginPending = login.status == .requiresApproval
@@ -134,6 +134,7 @@ final class AppModel: ObservableObject {
         versions = Dictionary(uniqueKeysWithValues: Product.allCases.compactMap { product in
             product.installedTag.map { (product, product.display($0)) }
         })
+        strategies = versions[.engine] != nil ? (try? Product.engine.enginePackage.strategies()) ?? [] : []
     }
 
     private func syncTelegram() {
@@ -158,7 +159,7 @@ final class AppModel: ObservableObject {
         defer { work = nil }
         do {
             try Storage.prepare()
-            try proxy.restore()
+            try legacyProxy.restore()
         } catch {
             status = error.localizedDescription
         }
@@ -186,14 +187,14 @@ final class AppModel: ObservableObject {
             await install(update)
         }
 
-        if Product.engine.installedTag != nil {
-            status = "Готово к подключению."
-            if preferences.testAtLaunch || preferences.connectAtLaunch && best == nil {
-                await runTest(full: false)
+        if let defaultStrategy {
+            status = "Готово к подключению. Подтвердите запуск Flowseal в macOS."
+            if preferences.connectAtLaunch {
+                if preferences.testAtLaunch || best == nil { await runTest(full: false) }
+                await safeConnect(best ?? defaultStrategy)
             }
-            if preferences.connectAtLaunch { await safeConnect(best ?? Strategy.all[0]) }
         } else {
-            status = "Не удалось подготовить tpws. Откройте настройки, чтобы повторить проверку."
+            status = "Не удалось подготовить ZapretMac. Откройте настройки, чтобы повторить установку."
         }
         if preferences.telegramAtLaunch && Product.telegram.installedTag != nil { await startTelegram() }
         startMonitoring()
@@ -265,7 +266,7 @@ final class AppModel: ObservableObject {
             work = "Загрузка \(product.title)"
             if product == .application {
                 guard active == nil, !telegram.running else {
-                    throw AppError("Выключите SOCKS и TG WS Proxy перед перезапуском приложения.")
+                    throw AppError("Отключите Flowseal и TG WS Proxy перед перезапуском приложения.")
                 }
                 try await Releases.installApplication(release, inMenu: trayLaunch || NSApp.windows.allSatisfy { !$0.isVisible })
                 relaunching = true
@@ -273,7 +274,7 @@ final class AppModel: ObservableObject {
                 return
             }
             if product == .engine {
-                // A live process and its streams keep the old executable loaded until the next switch.
+                // A running session retains its loaded package until the next connect.
                 try await Releases.installEngine(release)
             } else {
                 let restart = telegram.running
@@ -312,137 +313,121 @@ final class AppModel: ObservableObject {
     }
 
     private func runTest(full: Bool) async {
-        guard let tag = Product.engine.installedTag else { status = "Сначала установите tpws."; return }
+        guard let tag = Product.engine.installedTag, let defaultStrategy else {
+            status = "Сначала установите ZapretMac."
+            return
+        }
+        let current = active
         do {
             let exclusions = try checkedDomains(preferences.excludedDomains)
+            let mode = ipsetMode
             let network = SystemProxy.primaryServiceID ?? ""
             let cache = history.flatMap {
-                $0.tag == tag && $0.network == network && $0.exclusions == exclusions ? $0 : nil
+                $0.tag == tag && $0.network == network && $0.exclusions == exclusions && $0.ipset == mode ? $0 : nil
             }
-            let candidates: [Strategy]
-            if !full, let cache {
-                let leaders = Engine.rank(cache.results).filter { $0.passed > 0 }.prefix(3).map(\.id)
-                let picked = leaders.compactMap { id in Strategy.all.first { $0.id == id } }
-                candidates = picked.isEmpty ? Array(Strategy.all.prefix(3)) : picked
+            var results = cache?.results ?? []
+            if let current {
+                let targets = await Engine.check(targets: Engine.targets)
+                results.removeAll { $0.id == current.id }
+                results.append(.init(id: current.id, targets: targets))
             } else {
-                candidates = full ? Strategy.all : Array(Strategy.all.prefix(3))
-            }
-            var results = try await run(candidates, exclusions: exclusions)
-            if !full, results.allSatisfy({ $0.passed == 0 }) {
-                let remaining = Strategy.all.filter { !candidates.contains($0) }
-                results += try await run(remaining, exclusions: exclusions)
+                let leaders = Engine.rank(results).filter { $0.passed > 0 }
+                    .compactMap { result in strategies.first { $0.id == result.id } }
+                var ordered: [Strategy] = []
+                for item in leaders + [defaultStrategy] + strategies where !ordered.contains(item) {
+                    ordered.append(item)
+                }
+                let candidates = full ? strategies : Array(ordered.prefix(3))
+                for strategy in candidates {
+                    try Task.checkCancellation()
+                    work = "Проверка «\(strategy.title)»"
+                    try await flowseal.activate(tag: tag, strategy: strategy, ipset: mode, exclusions: exclusions)
+                    let targets = await Engine.check(targets: Engine.targets)
+                    results.removeAll { $0.id == strategy.id }
+                    results.append(.init(id: strategy.id, targets: targets))
+                }
+                try await flowseal.stop()
             }
             guard network == SystemProxy.primaryServiceID ?? "", exclusions == (try? checkedDomains(preferences.excludedDomains)),
-                  tag == Product.engine.installedTag else {
+                  mode == ipsetMode, tag == Product.engine.installedTag else {
                 status = "Сеть или фильтры изменились во время теста. Запустите его ещё раз."
                 return
             }
-            let report = TestHistory(tag: tag, network: network, exclusions: exclusions, date: Date(), results: results)
+            let report = TestHistory(tag: tag, network: network, exclusions: exclusions, ipset: mode, date: Date(), results: results)
             try Storage.write(report, to: historyFile)
             history = report
-            status = best == nil ? "Ни одна проверенная стратегия не получила ответ." : "Проверка завершена."
+            if let current {
+                let reached = results.first { $0.id == current.id }?.passed ?? 0
+                status = "Проверка текущей стратегии · \(reached) из \(Engine.targets.count) целей"
+            } else {
+                status = best == nil ? "Ни одна проверенная стратегия не получила ответ." : "Проверка завершена."
+            }
         } catch {
+            if current == nil { try? await flowseal.stop() }
             status = error.localizedDescription
         }
-    }
-
-    private func run(_ strategies: [Strategy], exclusions: [String]) async throws -> [StrategyResult] {
-        var completed: [StrategyResult] = []
-        for strategy in strategies {
-            try Task.checkCancellation()
-            work = "Проверка «\(strategy.title)»"
-            do {
-                let process = try RunningEngine(executable: Product.engine.executable, strategy: strategy, exclusions: exclusions)
-                defer { process.stop() }
-                try await process.ready()
-                let result = await Engine.check(port: process.port, targets: Engine.targets)
-                completed.append(.init(id: strategy.id, targets: result))
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                completed.append(.init(id: strategy.id, error: error.localizedDescription))
-            }
-        }
-        return completed
     }
 
     func toggleConnection() {
         if active != nil {
             perform("Отключение") {
-                do { try self.disconnect(); self.status = "Подключение выключено." }
+                do { try await self.disconnect(); self.status = "Подключение выключено." }
                 catch { self.status = error.localizedDescription }
             }
+        } else if let selected = best ?? defaultStrategy {
+            choose(selected)
         } else {
-            choose(best ?? Strategy.all[0])
+            status = "Сначала установите ZapretMac в настройках."
         }
     }
 
     func choose(_ strategy: Strategy) {
-        perform("Подключение") { await self.safeConnect(strategy) }
+        perform("Запуск Flowseal") { await self.safeConnect(strategy) }
     }
 
     private func safeConnect(_ strategy: Strategy) async {
         do {
             try await connect(strategy)
-            status = "SOCKS5 · 127.0.0.1:\(Self.socksPort)"
+            status = "Flowseal работает · Discord и YouTube"
         } catch {
+            if (try? await flowseal.running()) != true { active = nil }
             status = error.localizedDescription
         }
     }
 
-    private func connect(_ strategy: Strategy, applySystem: Bool = true) async throws {
-        guard Product.engine.installedTag != nil else { throw AppError("Сначала установите tpws.") }
-        let process = try RunningEngine(executable: Product.engine.executable, strategy: strategy,
-                                        exclusions: checkedDomains(preferences.excludedDomains))
-        do {
-            try await process.ready()
-            if let relay, let previous = engine {
-                let previousPort = previous.port
-                draining[previousPort] = previous
-                relay.switchBackend(to: process.port) { [weak self] in
-                    Task { @MainActor in self?.draining.removeValue(forKey: previousPort)?.stop() }
-                }
-            } else {
-                let newRelay = try SocksRelay(backendPort: process.port, port: Self.socksPort)
-                do {
-                    try await newRelay.start()
-                    if applySystem && preferences.useSystemProxy {
-                        let id = preferences.networkServiceID.isEmpty
-                            ? SystemProxy.primaryServiceID : preferences.networkServiceID
-                        guard let id else { throw AppError("Сетевой интерфейс не найден.") }
-                        try proxy.enable(on: id, port: Self.socksPort)
-                    }
-                } catch {
-                    try? proxy.restore()
-                    newRelay.stop()
-                    throw error
-                }
-                relay = newRelay
-            }
-            engine = process
-            active = strategy
-            failures = 0
-        } catch {
-            process.stop()
-            throw error
-        }
+    private func connect(_ strategy: Strategy) async throws {
+        guard let tag = Product.engine.installedTag else { throw AppError("Сначала установите ZapretMac.") }
+        try await flowseal.activate(tag: tag, strategy: strategy, ipset: ipsetMode,
+                                   exclusions: checkedDomains(preferences.excludedDomains))
+        active = strategy
+        failures = 0
     }
 
-    func disconnect() throws {
-        try proxy.restore()
-        relay?.stop()
-        relay = nil
-        engine?.stop()
-        engine = nil
-        for process in draining.values { process.stop() }
-        draining.removeAll()
+    private func disconnect() async throws {
+        try await flowseal.stop()
         active = nil
     }
 
+    var hasLegacyProxy: Bool { Storage.files.fileExists(atPath: Storage.proxySnapshot.path) }
+
     func restoreProxy() {
         perform("Восстановление SOCKS") {
-            do { try self.disconnect(); self.status = "Прежние настройки SOCKS восстановлены." }
-            catch { self.status = error.localizedDescription }
+            do {
+                try self.legacyProxy.restore()
+                self.status = "Прежние настройки прокси восстановлены."
+            } catch {
+                self.status = error.localizedDescription
+            }
+        }
+    }
+
+    func verifyBrowser() {
+        perform("Проверка Discord и YouTube") {
+            let result = await Engine.check(targets: ["https://discord.com/", "https://www.youtube.com/"])
+            self.status = result.map { row in
+                let name = row.target.contains("discord") ? "Discord" : "YouTube"
+                return name + " · " + row.status
+            }.joined(separator: "   ")
         }
     }
 
@@ -457,38 +442,28 @@ final class AppModel: ObservableObject {
     }
 
     private func healthCheck() async {
-        guard let active, let engine, canAct, preferences.recoverConnection else { return }
-        let passed = engine.isRunning ? await Engine.check(port: engine.port, targets: Engine.discordTargets) : []
-        guard canAct, self.engine === engine else { return }
+        guard let active, canAct else { return }
+        let running = (try? await flowseal.running()) == true
+        guard canAct, self.active == active else { return }
+        guard preferences.recoverConnection else {
+            if !running {
+                self.active = nil
+                status = "Движок Flowseal остановился."
+            }
+            return
+        }
+        let passed = running ? await Engine.check(targets: Engine.discordTargets) : []
+        guard canAct, self.active == active else { return }
         if passed.contains(where: { $0.milliseconds != nil }) { failures = 0; return }
         failures += 1
-        guard (!engine.isRunning || failures >= 2), Date().timeIntervalSince(lastRecovery) > 90 else { return }
+        guard !running || failures >= 2 else { return }
+        guard Date().timeIntervalSince(lastRecovery) > 90 else { return }
         lastRecovery = Date()
         work = "Восстановление связи"
         defer { work = nil }
-        do {
-            let exclusions = try checkedDomains(preferences.excludedDomains)
-            let cached = ranked.compactMap { result in Strategy.all.first { $0.id == result.id } }
-            let others = (cached + Strategy.all).filter { $0 != active }
-            var tested: Set<String> = []
-            for candidate in others where tested.count < 3 && tested.insert(candidate.id).inserted {
-                let trial = try RunningEngine(executable: Product.engine.executable, strategy: candidate, exclusions: exclusions)
-                defer { trial.stop() }
-                try await trial.ready()
-                let result = await Engine.check(port: trial.port, targets: Engine.discordTargets)
-                if result.contains(where: { $0.milliseconds != nil }) {
-                    try await connect(candidate)
-                    status = "Связь восстановлена · \(candidate.title)"
-                    return
-                }
-            }
-            if !engine.isRunning {
-                try await connect(active)
-                status = "tpws перезапущен."
-            }
-        } catch {
-            status = "Восстановление связи. " + error.localizedDescription
-        }
+        let fallback = ranked.first(where: { $0.id != active.id && $0.passed > 0 })
+            .flatMap { result in strategies.first { $0.id == result.id } }
+        await safeConnect(fallback ?? active)
     }
 
     func telegramToggle() {
@@ -552,7 +527,8 @@ final class AppModel: ObservableObject {
     func quit() async throws {
         guard !relaunching else { return }
         guard work == nil else { throw AppError("Дождитесь завершения операции перед выходом.") }
-        try disconnect()
+        try await disconnect()
+        await flowseal.close()
         try await telegram.stop()
         monitoring?.cancel()
     }

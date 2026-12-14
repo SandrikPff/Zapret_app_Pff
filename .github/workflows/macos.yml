@@ -32,11 +32,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify the official macOS engines
         shell: bash
-        run: bash macos/Tests/run.sh --upstream
+        run: bash macos/Tests/run.sh --upstream --network
       - name: Build universal disk image
         shell: bash
         run: |
-          version=1.0.0
+          version=1.1.0
           if [[ "$GITHUB_REF" == refs/tags/macos-v* ]]; then
             version="${GITHUB_REF_NAME#macos-v}"
           fi

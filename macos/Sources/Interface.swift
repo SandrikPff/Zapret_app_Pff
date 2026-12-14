@@ -115,7 +115,7 @@ struct MainView: View {
             Spacer()
             Rectangle().fill(palette.stroke).frame(height: 1)
             HStack {
-                Text("zapret · tpws")
+                Text("Flowseal · ZapretMac")
                 Spacer()
                 Text(model.engineVersion).foregroundStyle(palette.ink)
             }
@@ -155,7 +155,7 @@ struct MainView: View {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
                     title("Стратегии")
-                    if let history = model.history {
+                    if let history = model.history, !model.ranked.isEmpty {
                         Text("Последняя проверка · " + history.date.formatted(date: .abbreviated, time: .shortened))
                             .foregroundStyle(palette.muted)
                     } else {
@@ -164,8 +164,10 @@ struct MainView: View {
                 }
                 Spacer()
                 Button("Полный тест") { model.test(full: true) }
+                    .disabled(model.active != nil)
+                    .help("Полный тест переключает системные стратегии. Запускайте его между звонками.")
                 Button { model.test(full: false) } label: {
-                    Label("Тест лучшего", systemImage: "waveform.path")
+                    Label(model.active == nil ? "Тест лучшего" : "Проверить связь", systemImage: "waveform.path")
                 }
             }
             .buttonStyle(ActionStyle(palette: palette))
@@ -178,20 +180,22 @@ struct MainView: View {
     }
 
     private var hero: some View {
-        let strategy = model.active ?? model.best ?? Strategy.all[0]
-        let result = model.ranked.first { $0.id == strategy.id }
+        let strategy = model.active ?? model.best ?? model.defaultStrategy
+        let result = model.ranked.first { $0.id == strategy?.id }
         return HStack {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 7) {
                     Circle().fill(model.active == nil ? palette.quiet : palette.good).frame(width: 8, height: 8)
                     Text(model.active == nil ? "Отключено" : "Подключено").font(.system(size: 13, weight: .semibold))
                 }
-                Text(strategy.title).font(.system(size: 25, weight: .bold))
+                Text(strategy?.title ?? "ZapretMac").font(.system(size: 25, weight: .bold))
                 if let result, result.passed > 0, let latency = result.latency {
                     Text("\(result.passed) из \(Engine.targets.count) целей · \(latency) мс")
                         .foregroundStyle(palette.muted)
                 } else {
-                    Text("Проверьте стратегии, чтобы выбрать лучшую.").foregroundStyle(palette.muted)
+                    Text(strategy == nil ? "Загрузка официальных стратегий Flowseal." :
+                         model.active == nil ? "Проверьте стратегии, чтобы выбрать лучшую." : "Сетевой движок Flowseal включён.")
+                        .foregroundStyle(palette.muted)
                 }
             }
             Spacer()
@@ -210,8 +214,8 @@ struct MainView: View {
 
     private var table: some View {
         let report = Dictionary(uniqueKeysWithValues: model.ranked.map { ($0.id, $0) })
-        let rows = model.ranked.compactMap { result in Strategy.all.first { $0.id == result.id } }
-            + Strategy.all.filter { report[$0.id] == nil }
+        let rows = model.ranked.compactMap { result in model.strategies.first { $0.id == result.id } }
+            + model.strategies.filter { report[$0.id] == nil }
         return VStack(spacing: 0) {
             HStack {
                 Text("№").frame(width: 28, alignment: .leading)
@@ -263,7 +267,7 @@ struct MainView: View {
                         }
                     }
                     group("При запуске") {
-                        lineToggle("Проверять стратегии автоматически", binding: $model.preferences.testAtLaunch)
+                        lineToggle("Проверять стратегии перед автоподключением", binding: $model.preferences.testAtLaunch)
                         lineToggle("Запускать в строке меню при входе в macOS",
                             binding: Binding(get: { model.loginEnabled }, set: model.setLogin))
                         lineToggle("Автоподключение к лучшей стратегии",
@@ -274,7 +278,7 @@ struct MainView: View {
                         }
                     }
                     group("Обновления и уведомления") {
-                        lineToggle("Обновлять zapret при запуске", binding: $model.preferences.autoUpdateEngine)
+                        lineToggle("Обновлять Flowseal при запуске", binding: $model.preferences.autoUpdateEngine)
                         lineToggle("Автообновление Zapret_app_Pff через GitHub", binding: $model.preferences.autoUpdateApp)
                         lineToggle("Отключить уведомления об обновлениях", binding: $model.preferences.hideUpdateNotices)
                         HStack {
@@ -285,21 +289,13 @@ struct MainView: View {
                         }
                     }
                     group("Подключение") {
-                        lineToggle("Использовать системный SOCKS",
-                            detail: "Применяется при следующем подключении.",
-                            binding: $model.preferences.useSystemProxy)
-                        if model.preferences.useSystemProxy {
-                            Picker("Сетевой интерфейс", selection: $model.preferences.networkServiceID) {
-                                Text("Активный автоматически").tag("")
-                                ForEach(model.services) { Text($0.name).tag($0.id) }
-                                if !model.preferences.networkServiceID.isEmpty,
-                                   !model.services.contains(where: { $0.id == model.preferences.networkServiceID }) {
-                                    Text("Сохранённый интерфейс недоступен").tag(model.preferences.networkServiceID)
-                                }
-                            }.disabled(model.active != nil)
+                        Picker("IPSet", selection: Binding(get: { model.ipsetMode }, set: { model.preferences.ipsetMode = $0 })) {
+                            ForEach(IPSetMode.allCases) { mode in Text(mode.title).tag(mode) }
                         }
+                        Text("При подключении macOS запрашивает полномочия для системного туннеля.")
+                            .foregroundStyle(palette.muted).font(.system(size: 11))
                         lineToggle("Восстанавливать подключение при сбое Discord",
-                            detail: "Новые соединения переводятся на проверенный профиль.",
+                            detail: "После повторного сбоя приложение пробует проверенную стратегию.",
                             binding: $model.preferences.recoverConnection)
                         Text("Домены-исключения").fontWeight(.semibold)
                         TextField("example.org, example.com", text: $model.preferences.excludedDomains)
@@ -307,8 +303,12 @@ struct MainView: View {
                     }
                     group("Диагностика") {
                         HStack {
-                            Button("Восстановить системный SOCKS") { model.restoreProxy() }
+                            Button("Проверить Discord и YouTube") { model.verifyBrowser() }
                                 .disabled(!model.canAct)
+                            if model.hasLegacyProxy {
+                                Button("Восстановить старые настройки прокси") { model.restoreProxy() }
+                                    .disabled(!model.canAct)
+                            }
                             Button("Открыть папку данных") { NSWorkspace.shared.open(Storage.directory) }
                         }
                     }
