@@ -70,17 +70,30 @@ struct Smoke {
         let engine = try RunningEngine(executable: Product.engine.executable, strategy: Strategy.all[0], exclusions: [])
         defer { engine.stop() }
         try await engine.ready()
+        try await checkSocks(port: engine.port, label: "tpws")
         let port = try unusedPort()
         let relay = try SocksRelay(backendPort: engine.port, port: port)
         defer { relay.stop() }
         try await relay.start()
-        let tests = await Engine.check(port: port, targets: ["https://example.com/"])
-        try expect(tests.first?.milliseconds != nil, "HTTPS must work through the loopback SOCKS relay: \(tests)")
+        try expect(isListening(port), "Relay must listen on its requested loopback port")
+        try await checkSocks(port: port, label: "loopback SOCKS relay")
         print("Official tpws \(release.tag), \(Strategy.all.count) profiles and HTTPS through SOCKS passed.")
 
         let telegram = try await Releases.latest(.telegram)
         try await Releases.installTelegram(telegram)
         try expect(Product.telegram.installedTag == telegram.tag, "Install official universal Telegram bundle")
         print("Installed Flowseal TG WS Proxy \(telegram.tag).")
+    }
+
+    private static func checkSocks(port: UInt16, label: String) async throws {
+        let result = try await Command.run("/usr/bin/curl", [
+            "-q", "--noproxy", "", "--socks5-hostname", "127.0.0.1:\(port)",
+            "--silent", "--show-error", "--head", "--fail", "--connect-timeout", "6", "--max-time", "10",
+            "https://api.github.com/"
+        ])
+        guard result.status == 0 else {
+            let log = (try? String(contentsOf: Storage.log, encoding: .utf8)) ?? ""
+            throw AppError("\(label) HTTPS check failed with curl \(result.status). \(result.output)\n\(log.suffix(1800))")
+        }
     }
 }

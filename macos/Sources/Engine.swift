@@ -94,7 +94,14 @@ enum Engine {
             return .init(target: target, milliseconds: passed ? Int((seconds * 1000).rounded()) : nil,
                          status: "HTTP \(code)")
         }
-        let error = result?.status == 28 ? "Тайм-аут" : "Нет ответа"
+        let error: String
+        switch result?.status {
+        case 5, 6: error = "Ошибка DNS"
+        case 7, 97: error = "Нет соединения через SOCKS"
+        case 28: error = "Тайм-аут"
+        case 35, 60: error = "Ошибка TLS"
+        default: error = "Нет ответа"
+        }
         return .init(target: target, milliseconds: nil, status: error)
     }
 }
@@ -150,9 +157,12 @@ final class SocksRelay: @unchecked Sendable {
 
     init(backendPort: UInt16, port: UInt16 = 9880) throws {
         self.backendPort = backendPort
+        guard let localPort = NWEndpoint.Port(rawValue: port) else {
+            throw AppError("Некорректный локальный порт SOCKS.")
+        }
         let config = NWParameters.tcp
-        config.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
-        listener = try NWListener(using: config)
+        config.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: localPort)
+        listener = try NWListener(using: config, on: localPort)
     }
 
     func start() async throws {
