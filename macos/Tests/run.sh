@@ -6,4 +6,4 @@ trap 'rm -rf -- "$work"' EXIT
 xcrun swiftc -swift-version 5 -parse-as-library -D ZAPRET_TEST "$root/macos/Sources/Storage.swift" \
     "$root/macos/Sources/Releases.swift" "$root/macos/Sources/Engine.swift" "$root/macos/Sources/SystemProxy.swift" \
     "$root/macos/Tests/Smoke.swift" -o "$work/smoke"
-ZAPRET_SMOKE_HOME="$work/data" "$work/smoke" "$root/dist/macos/Zapret_app_Pff-macOS.dmg"
+ZAPRET_SMOKE_HOME="$work/data" "$work/smoke" "$root/dist/macos/Zapret_app_Pff-macOS.dmg" "${1:---all}"

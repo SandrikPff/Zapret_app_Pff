@@ -11,7 +11,7 @@ struct Strategy: Identifiable, Equatable {
     static let all: [Strategy] = [
         .init(id: "general", title: "General", tls: ["--split-pos=1,midsld"]),
         .init(id: "disorder", title: "TLS DISORDER", tls: ["--split-pos=1,midsld", "--disorder"]),
-        .init(id: "sni", title: "TLS SNI SPLIT", tls: ["--split-pos=sni+1"]),
+        .init(id: "sni", title: "TLS SNI SPLIT", tls: ["--split-pos=sniext+1"]),
         .init(id: "record", title: "TLS RECORD", tls: ["--tlsrec=midsld"]),
         .init(id: "split2", title: "TLS SPLIT2", tls: ["--split-pos=2", "--disorder"]),
         .init(id: "http", title: "HTTP ONLY", tls: [], http: ["--hostcase", "--hostspell=hoSt", "--methodspace"])

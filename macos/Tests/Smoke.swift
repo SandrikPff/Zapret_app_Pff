@@ -1,9 +1,32 @@
+import Darwin
 import Foundation
 
 @main
 struct Smoke {
     @MainActor
-    static func main() async throws {
+    static func main() async {
+        do {
+            try await run()
+        } catch {
+            FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+
+    @MainActor
+    private static func run() async throws {
+        let mode = CommandLine.arguments[2]
+        if mode != "--upstream" {
+            let temporary = try Storage.temporaryDirectory()
+            defer { Storage.remove(temporary) }
+            let image = URL(fileURLWithPath: CommandLine.arguments[1])
+            try await Releases.withImage(image, in: temporary) { mount in
+                try await Releases.copyBundle(from: mount, to: temporary.appendingPathComponent("Verified.app"), id: appID)
+            }
+            print("Verified the DMG, bundle signature and both executable architectures.")
+        }
+        if mode == "--image" { return }
+
         func expect(_ success: Bool, _ message: String) throws {
             if !success { throw AppError(message) }
         }
@@ -55,15 +78,9 @@ struct Smoke {
         try expect(tests.first?.milliseconds != nil, "HTTPS must work through the loopback SOCKS relay: \(tests)")
         print("Official tpws \(release.tag), \(Strategy.all.count) profiles and HTTPS through SOCKS passed.")
 
-        let appTemporary = try Storage.temporaryDirectory()
-        defer { Storage.remove(appTemporary) }
-        let image = URL(fileURLWithPath: CommandLine.arguments[1])
-        try await Releases.withImage(image, in: appTemporary) { mount in
-            try await Releases.copyBundle(from: mount, to: appTemporary.appendingPathComponent("Verified.app"), id: appID)
-        }
         let telegram = try await Releases.latest(.telegram)
         try await Releases.installTelegram(telegram)
         try expect(Product.telegram.installedTag == telegram.tag, "Install official universal Telegram bundle")
-        print("Verified the DMG and installed Flowseal TG WS Proxy \(telegram.tag).")
+        print("Installed Flowseal TG WS Proxy \(telegram.tag).")
     }
 }
