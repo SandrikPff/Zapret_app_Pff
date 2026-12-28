@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Zapret_app_Pff/Zapret_app_Pff.csproj" />
+    <Resource Include="../../src/Zapret_app_Pff/Assets/Pilot.ico" Link="Assets/Pilot.ico" />
   </ItemGroup>
 </Project>

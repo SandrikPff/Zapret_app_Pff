@@ -23,7 +23,6 @@ internal sealed class WindowChecks : App
 
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" || Directory.Exists(WindowsTools.Home))
             throw new InvalidOperationException("Run the window checks on a clean Windows CI machine.");
-        ResourceAssembly = typeof(MainWindow).Assembly;
         var app = new WindowChecks();
         app.InitializeComponent();
         return app.Run();
