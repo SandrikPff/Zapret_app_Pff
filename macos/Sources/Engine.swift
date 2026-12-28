@@ -36,7 +36,31 @@ enum Engine {
         "https://updates.discord.com/", "https://www.youtube.com/", "https://youtu.be/",
         "https://i.ytimg.com/", "https://redirector.googlevideo.com/", "http://www.youtube.com/"
     ]
-    static let discordTargets = ["https://discord.com/", "https://gateway.discord.gg/", "https://updates.discord.com/"]
+    static let recoveryTargets = [targets[0], targets[1], targets[4]]
+
+    static func manualChoice(_ id: String?, in strategies: [Strategy]) -> Strategy? {
+        strategies.first { $0.id == id }
+    }
+
+    static func discordUnavailable(_ results: [TargetResult]) -> Bool {
+        results.count == 3 && results[0].milliseconds == nil && results[1].milliseconds == nil &&
+        results[2].milliseconds != nil && results.prefix(2).allSatisfy { $0.status != "Ошибка DNS" }
+    }
+
+    static func standby(_ ranked: [StrategyResult], strategies: [Strategy], active: Strategy) -> Strategy? {
+        for result in ranked where result.id != active.id && result.error == nil {
+            let successes = Set(result.targets.filter { $0.milliseconds != nil }.map(\.target))
+            if successes.contains(targets[0]), successes.contains(targets[1]),
+               let strategy = strategies.first(where: { $0.id == result.id }) {
+                return strategy
+            }
+        }
+        return nil
+    }
+
+    static func canSwitch(_ prefs: Preferences, manual: Bool, sinceSwitch: TimeInterval) -> Bool {
+        prefs.recoverConnection && prefs.connectAtLaunch && !manual && sinceSwitch >= 600
+    }
 
     static func rank(_ results: [StrategyResult]) -> [StrategyResult] {
         results.sorted {

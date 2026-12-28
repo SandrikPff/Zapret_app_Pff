@@ -51,6 +51,35 @@ struct Smoke {
                                                 .init(target: "target 2", milliseconds: 130, status: "")])
         try expect(Engine.rank([a, b, c]).map(\.id) == ["c", "b", "a"], "Sort by reachability and latency")
 
+        let manual = Strategy(id: "general-alt", title: "Alt")
+        let leader = Strategy(id: "general", title: "General")
+        var saved = Preferences()
+        let legacy = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(saved))
+        try expect(legacy.manualStrategyID == nil, "Load preferences from before manual choice")
+        saved.manualStrategyID = manual.id
+        let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(saved))
+        try expect(Engine.manualChoice(restored.manualStrategyID, in: [leader, manual]) == manual &&
+                   Engine.manualChoice(restored.manualStrategyID, in: [leader]) == nil,
+                   "A saved row survives sorting and falls back when missing")
+        try expect(!Engine.canSwitch(saved, manual: false, sinceSwitch: 650), "Autoconnect disabled")
+        saved.connectAtLaunch = true
+        try expect(Engine.canSwitch(saved, manual: false, sinceSwitch: 650) &&
+                   !Engine.canSwitch(saved, manual: true, sinceSwitch: 650) &&
+                   !Engine.canSwitch(saved, manual: false, sinceSwitch: 590), "Manual choice and cooldown")
+        saved.recoverConnection = false
+        try expect(!Engine.canSwitch(saved, manual: false, sinceSwitch: 650), "Recovery disabled")
+        let ok = Engine.recoveryTargets.map { TargetResult(target: $0, milliseconds: 85, status: "HTTP 200") }
+        let down = Engine.recoveryTargets.map { TargetResult(target: $0, milliseconds: nil, status: "Тайм-аут") }
+        let dns = TargetResult(target: down[0].target, milliseconds: nil, status: "Ошибка DNS")
+        try expect(Engine.discordUnavailable([down[0], down[1], ok[2]]) && !Engine.discordUnavailable(down) &&
+                   !Engine.discordUnavailable([down[0], ok[1], ok[2]]) &&
+                   !Engine.discordUnavailable([dns, down[1], ok[2]]), "Ignore DNS, isolated and general outages")
+        let reachable = StrategyResult(id: manual.id, targets: ok)
+        try expect(Engine.standby([reachable], strategies: [leader, manual], active: leader) == manual &&
+                   Engine.standby([reachable], strategies: [leader, manual], active: manual) == nil,
+                   "Only known good, inactive strategies qualify as backups")
+        print("Verified saved row selection, recovery controls, partial outages and cooldown.")
+
         let release = try await Releases.latest(.engine)
         try await Releases.installEngine(release)
         let profiles = try Product.engine.enginePackage.strategies()

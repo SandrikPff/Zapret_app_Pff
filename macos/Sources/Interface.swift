@@ -62,6 +62,42 @@ struct ActionStyle: ButtonStyle {
     }
 }
 
+// Keep hints inside the window so they follow the app palette even when macOS uses
+// the opposite appearance. The overlay never intercepts a click or scroll.
+private struct Hint: PreferenceKey {
+    struct Item {
+        let bounds: Anchor<CGRect>
+        let text: String
+    }
+    static let defaultValue: Item? = nil
+    static func reduce(value: inout Item?, nextValue: () -> Item?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
+private struct ThemedHelp: ViewModifier {
+    let text: String
+    @State private var hovered = false
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityHint(Text(text))
+            .onHover { inside in
+                hovered = inside
+                if !inside { visible = false }
+            }
+            .task(id: hovered) {
+                guard hovered else { return }
+                try? await Task.sleep(nanoseconds: 550_000_000)
+                if !Task.isCancelled { visible = true }
+            }
+            .anchorPreference(key: Hint.self, value: .bounds) { bounds in
+                visible && !text.isEmpty ? Hint.Item(bounds: bounds, text: text) : nil
+            }
+    }
+}
+
 struct MainView: View {
     @ObservedObject var model: AppModel
 
@@ -88,6 +124,29 @@ struct MainView: View {
             }
         }
         .background(palette.background)
+        .overlayPreferenceValue(Hint.self) { hint in
+            if let hint {
+                GeometryReader { proxy in
+                    let box = proxy[hint.bounds]
+                    let above = box.midY > proxy.size.height / 2
+                    Text(hint.text)
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 320, alignment: .leading)
+                        .padding(11)
+                        .background(palette.field, in: RoundedRectangle(cornerRadius: 9))
+                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(palette.stroke))
+                        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: above ? .bottomTrailing : .topTrailing)
+                        .padding(.trailing, max(12, proxy.size.width - box.maxX))
+                        .padding(.top, above ? 0 : box.maxY + 6)
+                        .padding(.bottom, above ? proxy.size.height - box.minY + 6 : 0)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
         .foregroundStyle(palette.ink)
         .tint(palette.accent)
         .preferredColorScheme(palette.light ? .light : .dark)
@@ -165,7 +224,7 @@ struct MainView: View {
                 Spacer()
                 Button("Полный тест") { model.test(full: true) }
                     .disabled(model.active != nil)
-                    .help("Полный тест переключает системные стратегии. Запускайте его между звонками.")
+                    .modifier(ThemedHelp(text: "Полный тест переключает стратегии. Запускайте его между звонками."))
                 Button { model.test(full: false) } label: {
                     Label(model.active == nil ? "Тест лучшего" : "Проверить связь", systemImage: "waveform.path")
                 }
@@ -180,7 +239,7 @@ struct MainView: View {
     }
 
     private var hero: some View {
-        let strategy = model.active ?? model.best ?? model.defaultStrategy
+        let strategy = model.selected
         let result = model.ranked.first { $0.id == strategy?.id }
         return HStack {
             VStack(alignment: .leading, spacing: 7) {
@@ -213,8 +272,11 @@ struct MainView: View {
     }
 
     private var table: some View {
-        let report = Dictionary(uniqueKeysWithValues: model.ranked.map { ($0.id, $0) })
-        let rows = model.ranked.compactMap { result in model.strategies.first { $0.id == result.id } }
+        let ranking = model.ranked
+        let bestID = model.best?.id
+        let selectedID = model.active == nil ? model.manual?.id : nil
+        let report = Dictionary(uniqueKeysWithValues: ranking.map { ($0.id, $0) })
+        let rows = ranking.compactMap { result in model.strategies.first { $0.id == result.id } }
             + model.strategies.filter { report[$0.id] == nil }
         return VStack(spacing: 0) {
             HStack {
@@ -232,8 +294,8 @@ struct MainView: View {
                 VStack(spacing: 4) {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, strategy in
                         StrategyRow(number: index + 1, strategy: strategy, result: report[strategy.id],
-                                    best: model.best?.id == strategy.id, active: model.active?.id == strategy.id,
-                                    palette: palette, enabled: model.canAct) { model.choose(strategy) }
+                                    best: bestID == strategy.id, active: model.active?.id == strategy.id,
+                                    selected: selectedID == strategy.id, palette: palette, enabled: model.canAct) { model.choose(strategy) }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -267,11 +329,11 @@ struct MainView: View {
                         }
                     }
                     group("При запуске") {
-                        lineToggle("Проверять стратегии перед автоподключением", binding: $model.preferences.testAtLaunch)
+                        lineToggle("Проверять при автоподключении, если нет рейтинга", binding: $model.preferences.testAtLaunch)
                         lineToggle("Запускать в строке меню при входе в macOS",
                             binding: Binding(get: { model.loginEnabled }, set: model.setLogin))
                         lineToggle("Автоподключение к лучшей стратегии",
-                            detail: "Включает также запуск в строке меню.",
+                            detail: "Включает запуск в строке меню. При выключенной опции сохраняется ручной выбор.",
                             binding: Binding(get: { model.preferences.connectAtLaunch }, set: model.setAutoconnect))
                         if model.loginPending {
                             Button("Подтвердить в настройках macOS") { model.showLoginItems() }
@@ -294,8 +356,8 @@ struct MainView: View {
                         }
                         Text("При подключении macOS запрашивает полномочия для системного туннеля.")
                             .foregroundStyle(palette.muted).font(.system(size: 11))
-                        lineToggle("Восстанавливать подключение при сбое Discord",
-                            detail: "После повторного сбоя приложение пробует проверенную стратегию.",
+                        lineToggle("Восстанавливать подключение после сбоя",
+                            detail: "При остановке движка перезапускается та же стратегия. После сбоя сети запасная стратегия доступна только в автоматическом режиме.",
                             binding: $model.preferences.recoverConnection)
                         Text("Домены-исключения").fontWeight(.semibold)
                         TextField("example.org, example.com", text: $model.preferences.excludedDomains)
@@ -469,43 +531,55 @@ private struct StrategyRow: View {
     let result: StrategyResult?
     let best: Bool
     let active: Bool
+    let selected: Bool
     let palette: Palette
     let enabled: Bool
     let connect: () -> Void
     @State private var hovered = false
 
+    private var hint: String {
+        if let error = result?.error, !error.isEmpty { return error }
+        if let targets = result?.targets, !targets.isEmpty {
+            return targets.map { "\($0.target)  \($0.status)" }.joined(separator: "\n")
+        }
+        return (active ? "Подключено · " : "Подключить ") + strategy.title
+    }
+
     var body: some View {
-        HStack {
-            Text(result == nil ? "—" : String(number)).monospacedDigit().foregroundStyle(palette.quiet)
-                .frame(width: 28, alignment: .leading)
-            HStack(spacing: 7) {
-                Text(strategy.title).fontWeight(.semibold)
-                if active || best {
-                    Text(active ? "Активна" : "Лучшая")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(active ? palette.good : palette.accentText)
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Text(result.map { $0.error == nil ? "\($0.passed)/\(Engine.targets.count)" : "Ошибка" } ?? "—")
-                .frame(width: 55, alignment: .leading)
-                .foregroundStyle(palette.muted)
-            Text(result?.latency.map { "\($0) мс" } ?? "—")
-                .frame(width: 80, alignment: .leading)
-                .foregroundStyle(palette.muted)
-            Button(action: connect) {
-                Image(systemName: "arrow.right").fontWeight(.semibold).foregroundStyle(palette.accentText)
+        Button(action: connect) {
+            HStack {
+                Text(result == nil ? "—" : String(number)).monospacedDigit().foregroundStyle(palette.quiet)
+                    .frame(width: 28, alignment: .leading)
+                HStack(spacing: 7) {
+                    Text(strategy.title).fontWeight(.semibold).lineLimit(1)
+                    if active || selected || best {
+                        Text(active ? "Активна" : selected ? "Выбрана" : "Лучшая")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(active ? palette.good : palette.accentText)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Text(result.map { $0.error == nil ? "\($0.passed)/\(Engine.targets.count)" : "Ошибка" } ?? "—")
+                    .frame(width: 55, alignment: .leading)
+                    .foregroundStyle(palette.muted)
+                Text(result?.latency.map { "\($0) мс" } ?? "—")
+                    .frame(width: 80, alignment: .leading)
+                    .foregroundStyle(palette.muted)
+                Image(systemName: active ? "checkmark" : "arrow.right")
+                    .fontWeight(.semibold).foregroundStyle(active ? palette.good : palette.accentText)
                     .frame(width: 27, height: 26)
             }
-            .buttonStyle(.plain)
-            .disabled(!enabled)
-            .accessibilityLabel("Подключить \(strategy.title)")
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(best ? palette.accent.opacity(0.16) : hovered && enabled ? palette.hover : .clear,
+                        in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(active ? palette.accent : .clear))
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 9)
-        .frame(height: 42)
-        .background(best ? palette.accent.opacity(0.16) : hovered ? palette.hover : .clear,
-                    in: RoundedRectangle(cornerRadius: 8))
+        .buttonStyle(.plain)
+        .disabled(!enabled || active)
+        .accessibilityLabel((active ? "Подключено · " : "Подключить ") + strategy.title)
         .onHover { hovered = $0 }
-        .help(result?.error ?? result?.targets.map { "\($0.target)  \($0.status)" }.joined(separator: "\n") ?? strategy.title)
+        .modifier(ThemedHelp(text: hint))
     }
 }
 

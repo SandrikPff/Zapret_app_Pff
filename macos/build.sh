@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-version="${1:-1.1.1}"
+version="${1:-1.1.2}"
 output="${2:-$root/dist/macos}"
 if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "Expected a version in X.Y.Z format." >&2

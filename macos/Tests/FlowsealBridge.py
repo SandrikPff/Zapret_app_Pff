@@ -85,6 +85,14 @@ def main():
         packets = [int(value) for value in re.findall(r"Packets:\s+(\d+)", rules("-vvsr"))]
         if any(baseline.values()):
             assert sum(packets) > 0, "The Flowseal rules must actually route browser probes"
+        # A local health check must not replace the live tunnel or clear its packet counts.
+        for _ in range(3):
+            assert request(connection, "status")["running"]
+        counts = [int(value) for value in re.findall(r"Packets:\s+(\d+)", rules("-vvsr"))]
+        assert sum(counts) >= sum(packets), "A status request reset the PF rules"
+        assert request(connection, "start", strategy="general", ipset="none")["running"]
+        assert "route-to" in rules(), "Switching directly to another profile must keep PF active"
+        print("Checked the live tunnel without a restart, then switched to another profile.")
         request(connection, "stop")
         assert not request(connection, "status")["running"]
         assert "route-to" not in rules(), "The helper must clear its own rules on stop"

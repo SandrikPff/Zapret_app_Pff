@@ -87,6 +87,7 @@ struct Preferences: Codable {
     var brightness = 1.0
     var testAtLaunch = true
     var connectAtLaunch = false
+    var manualStrategyID: String? = nil
     var autoUpdateEngine = true
     var autoUpdateApp = true
     var autoUpdateTelegram = true

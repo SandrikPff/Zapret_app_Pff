@@ -60,6 +60,15 @@ final class SystemProxy {
         return nil
     }
 
+    // utunws binds to a physical interface and its router. Ignore virtual adapters and
+    // IPv6 address churn when deciding whether that binding may have gone stale.
+    static var ipv4Route: String? {
+        guard let state = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
+              let interface = state["PrimaryInterface"] as? String, !interface.hasPrefix("utun"),
+              let gateway = state["Router"] as? String else { return nil }
+        return interface + "/" + gateway
+    }
+
     static func services() -> [NetworkService] {
         guard let preferences = SCPreferencesCreate(nil, appName as CFString, nil),
               let set = SCNetworkSetCopyCurrent(preferences),
