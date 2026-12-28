@@ -18,12 +18,26 @@ on:
         options:
           - macos-latest
           - macos-15-intel
+      published:
+        description: Check the published macOS update instead of building
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  published-update:
+    if: inputs.published
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and verify the update using the macOS updater
+        shell: bash
+        run: bash macos/Tests/run.sh --published
   macos:
+    if: '!inputs.published'
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 18
     permissions:

@@ -43,8 +43,11 @@ enum Engine {
     }
 
     static func discordUnavailable(_ results: [TargetResult]) -> Bool {
-        results.count == 3 && results[0].milliseconds == nil && results[1].milliseconds == nil &&
-        results[2].milliseconds != nil && results.prefix(2).allSatisfy { $0.status != "Ошибка DNS" }
+        results.count == 3 && results[2].milliseconds != nil && results.prefix(2).allSatisfy(transportFailed)
+    }
+
+    static func transportFailed(_ result: TargetResult) -> Bool {
+        result.milliseconds == nil && result.status != "Ошибка DNS" && !result.status.hasPrefix("HTTP 5")
     }
 
     static func standby(_ ranked: [StrategyResult], strategies: [Strategy], active: Strategy) -> Strategy? {

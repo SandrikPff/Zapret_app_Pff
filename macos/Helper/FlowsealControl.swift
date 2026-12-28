@@ -30,6 +30,7 @@ private final class FlowsealController {
     private let tokenFile = stateRoot.appendingPathComponent("pf-token")
     private var package: FlowsealPackage?
     private var engine: Process?
+    private var engineLog: FileHandle?
     private var configDirectory: URL?
     private var token: UInt64?
 
@@ -119,8 +120,23 @@ private final class FlowsealController {
             try await stopEngine()
         case .status:
             if engine?.isRunning == false { try await stopEngine() }
+            return FlowsealReply(running: engine?.isRunning == true, deliveryTrouble: deliveryTrouble())
         }
         return FlowsealReply(running: engine?.isRunning == true)
+    }
+
+    // Sample only new diagnostics from our own child. Do not send any log text to the UI.
+    private func deliveryTrouble() -> Bool {
+        guard let log = engineLog else { return false }
+        do {
+            let previous = try log.offset()
+            let end = try log.seekToEnd()
+            guard end > previous else { return false }
+            let length = min(end - previous, 8192)
+            try log.seek(toOffset: end - length)
+            guard let data = try log.read(upToCount: Int(length)) else { return false }
+            return FlowsealReply.repeatedDeliveryErrors(data)
+        } catch { return false }
     }
 
     private func prepare(tag: String, archive: Data) async throws {
@@ -174,6 +190,7 @@ private final class FlowsealController {
             let log = configRoot.appendingPathComponent("engine.log")
             Storage.files.createFile(atPath: log.path, contents: nil)
             let output = try FileHandle(forWritingTo: log)
+            engineLog = try? FileHandle(forReadingFrom: log)
             child.standardOutput = output
             child.standardError = output
             try child.run()
@@ -243,6 +260,7 @@ private final class FlowsealController {
             }
         }
         engine = nil
+        engineLog = nil
         if let configDirectory { Storage.remove(configDirectory) }
         configDirectory = nil
         if let error { throw error }

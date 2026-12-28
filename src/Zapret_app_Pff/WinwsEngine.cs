@@ -12,6 +12,7 @@ public sealed class WinwsEngine : IDisposable
     private Queue<string>? _output;
 
     public event Action? ProcessExited;
+    public event Action<int>? DeliveryTrouble;
     public Profile? Active { get; private set; }
     public Release? ActiveRelease { get; private set; }
     public int? Id => _process?.Id;
@@ -95,6 +96,8 @@ public sealed class WinwsEngine : IDisposable
 
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
         var output = new Queue<string>();
+        var delivery = new DeliveryWatch();
+        int pid = 0;
         void Capture(object sender, DataReceivedEventArgs args)
         {
             if (string.IsNullOrWhiteSpace(args.Data))
@@ -104,6 +107,8 @@ public sealed class WinwsEngine : IDisposable
                 if (output.Count == 24)
                     output.Dequeue();
                 output.Enqueue(args.Data[..Math.Min(240, args.Data.Length)]);
+                if (delivery.Observe(args.Data, Environment.TickCount64))
+                    DeliveryTrouble?.Invoke(pid);
             }
         }
         process.OutputDataReceived += Capture;
@@ -113,6 +118,7 @@ public sealed class WinwsEngine : IDisposable
         try
         {
             process.Start();
+            pid = process.Id;
             _process = process;
             _output = output;
             try { _job.Add(process); }

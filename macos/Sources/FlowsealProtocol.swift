@@ -14,6 +14,13 @@ struct FlowsealRequest: Codable {
 struct FlowsealReply: Codable {
     var running = false
     var error: String? = nil
+    var deliveryTrouble = false
+
+    static func repeatedDeliveryErrors(_ bytes: Data) -> Bool {
+        String(decoding: bytes, as: UTF8.self).split(whereSeparator: \.isNewline).lazy
+            .filter { $0.contains("BPF reinject") || $0.contains("read utun:") }
+            .prefix(3).count == 3
+    }
 }
 
 // The authorization service gives both processes a private socket pair.

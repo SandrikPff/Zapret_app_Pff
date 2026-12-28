@@ -19,9 +19,9 @@ actor FlowsealConnection {
         guard reply.running else { throw AppError("Движок Flowseal не запустился.") }
     }
 
-    func running() throws -> Bool {
-        guard channel != nil else { return false }
-        return try request(.init(action: .status)).running
+    func status() throws -> FlowsealReply {
+        guard channel != nil else { return FlowsealReply() }
+        return try request(.init(action: .status))
     }
 
     func stop() throws {

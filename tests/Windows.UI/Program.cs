@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+
 namespace ZapretAppPff;
 
 // Run only on a fresh, disposable GitHub Windows runner. Exercise real XAML and the
@@ -25,7 +26,6 @@ internal static class WindowChecks
         app.InitializeComponent();
         return app.Run();
     }
-
 }
 
 public partial class App : Application
@@ -102,6 +102,19 @@ public partial class App : Application
         Check(!engine.IsRunning && hero.Text == other.Name, "Disconnect forgot the manually selected row.");
         await Click(power);
         Check(engine.Active == other, "Power reconnected to the leader instead of the selected strategy.");
+        var oldPid = engine.Id!.Value;
+        using (var child = System.Diagnostics.Process.GetProcessById(oldPid))
+        {
+            Check(child.MainModule?.FileName == Environment.ProcessPath, "Expected the test child.");
+            child.Kill();
+        }
+        for (int wait = 0; wait < 200 &&
+            (engine.Id == oldPid || engine.Active != other || type.GetField("_activity", flags)!.GetValue(window) != null); wait++)
+            await Task.Delay(50);
+        await Idle();
+        Check(engine.IsRunning && engine.Active == other && engine.Id != oldPid,
+            "An unexpected exit must restart the manually selected strategy.");
+        Console.WriteLine("Recovered the pinned strategy after an unexpected exit.");
         await Click(Row(0));
         Check(engine.Active == best, "Direct row switch failed.");
         await Click(power);

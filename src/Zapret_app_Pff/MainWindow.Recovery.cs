@@ -66,7 +66,7 @@ public partial class MainWindow
             // Release our check before RunAsync cancels outstanding checks on user interaction.
             _networkCheck = null;
             _lastSwitch = DateTimeOffset.UtcNow;
-            _windows.Log($"После восстановления сети Discord дважды недоступен. {active.Name} → {standby.Name}.");
+            _windows.Log($"После сетевого сбоя Discord дважды недоступен. {active.Name} → {standby.Name}.");
             await RunAsync(ct => ConnectAsync(standby, manual: false, ct));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

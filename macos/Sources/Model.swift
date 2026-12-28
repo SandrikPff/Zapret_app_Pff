@@ -417,7 +417,7 @@ final class AppModel: ObservableObject {
             status = "Подключено · \(strategy.title)"
             return true
         } catch {
-            if (try? await flowseal.running()) != true {
+            if (try? await flowseal.status().running) != true {
                 active = nil
                 if let previous, previous.id != strategy.id {
                     try? await connect(previous)
@@ -484,8 +484,15 @@ final class AppModel: ObservableObject {
 
     private func checkLocalEngine() async {
         guard let active, canAct else { return }
-        let running = (try? await flowseal.running()) == true
-        guard !running, !Task.isCancelled, canAct, self.active == active else { return }
+        let reply = try? await flowseal.status()
+        guard !Task.isCancelled, canAct, self.active == active else { return }
+        if reply?.running == true {
+            if reply?.deliveryTrouble == true, canSwitch, Date().timeIntervalSince(lastNetworkCheck) >= 120 {
+                pathLost = true
+                networkChanged(online: network.currentPath.status == .satisfied)
+            }
+            return
+        }
         networkCheck?.cancel()
         self.active = nil
         guard preferences.recoverConnection, Date().timeIntervalSince(lastRestart) >= 120 else {
@@ -528,7 +535,10 @@ final class AppModel: ObservableObject {
         guard changed || standby != nil, Date().timeIntervalSince(lastNetworkCheck) >= 120 else { return }
         lastNetworkCheck = Date()
         let first = await Engine.check(targets: Engine.recoveryTargets)
-        guard !Task.isCancelled, first.prefix(2).allSatisfy({ $0.milliseconds == nil }) else { return }
+        guard !Task.isCancelled, first.prefix(2).allSatisfy({ $0.milliseconds == nil }) else {
+            if !Task.isCancelled { connectedRoute = route }
+            return
+        }
         try? await Task.sleep(nanoseconds: 5_000_000_000)
         guard !Task.isCancelled, SystemProxy.ipv4Route == route else { return }
         let second = await Engine.check(targets: Engine.recoveryTargets)
@@ -539,7 +549,7 @@ final class AppModel: ObservableObject {
             work = "Восстановление связи"
             defer { work = nil }
             await safeConnect(standby)
-        } else if changed && (first + second).allSatisfy({ $0.milliseconds == nil && $0.status != "Ошибка DNS" }) {
+        } else if changed && (first + second).allSatisfy(Engine.transportFailed) {
             // The old tunnel targets the previous router. Rebind the same profile, even if pinned.
             work = "Подключение к новой сети"
             defer { work = nil }

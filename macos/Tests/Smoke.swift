@@ -19,6 +19,22 @@ struct Smoke {
         }
 
         let mode = CommandLine.arguments[2]
+        if mode == "--published" {
+            let release = try await Releases.latest(.application)
+            let expected = ProcessInfo.processInfo.environment["GITHUB_REF_NAME"] ?? ""
+            if expected.hasPrefix("macos-v") {
+                try expect(release.tag == expected, "The updater picked a different release")
+            }
+            let temporary = try Storage.temporaryDirectory()
+            defer { Storage.remove(temporary) }
+            let image = try await Releases.download(release, into: temporary)
+            try await Releases.withImage(image, in: temporary) { mount in
+                try await Releases.copyBundle(from: mount, to: temporary.appendingPathComponent("Update.app"),
+                                              id: appID, tag: release.tag)
+            }
+            print("Updater selected and verified \(release.tag), its checksum, signature, version and architectures.")
+            return
+        }
         if mode != "--upstream" {
             let temporary = try Storage.temporaryDirectory()
             defer { Storage.remove(temporary) }
@@ -71,8 +87,14 @@ struct Smoke {
         let ok = Engine.recoveryTargets.map { TargetResult(target: $0, milliseconds: 85, status: "HTTP 200") }
         let down = Engine.recoveryTargets.map { TargetResult(target: $0, milliseconds: nil, status: "Тайм-аут") }
         let dns = TargetResult(target: down[0].target, milliseconds: nil, status: "Ошибка DNS")
+        let server = TargetResult(target: down[0].target, milliseconds: nil, status: "HTTP 503")
+        let diagnostic = "BPF reinject: send failed\n"
+        try expect(!FlowsealReply.repeatedDeliveryErrors(Data(diagnostic.utf8)) &&
+                   FlowsealReply.repeatedDeliveryErrors(Data(String(repeating: diagnostic, count: 3).utf8)),
+                   "Only repeated local delivery failures can trigger verification")
         try expect(Engine.discordUnavailable([down[0], down[1], ok[2]]) && !Engine.discordUnavailable(down) &&
                    !Engine.discordUnavailable([down[0], ok[1], ok[2]]) &&
+                   !Engine.discordUnavailable([server, down[1], ok[2]]) &&
                    !Engine.discordUnavailable([dns, down[1], ok[2]]), "Ignore DNS, isolated and general outages")
         let reachable = StrategyResult(id: manual.id, targets: ok)
         try expect(Engine.standby([reachable], strategies: [leader, manual], active: leader) == manual &&

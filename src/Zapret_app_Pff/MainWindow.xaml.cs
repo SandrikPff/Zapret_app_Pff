@@ -62,7 +62,7 @@ public partial class MainWindow : Window, IDisposable
             Save(_prefs.FinishUpdateTest());
 #endif
         _proxy = new(Path.Combine(_windows.Data, "tg-ws"), _source);
-        if (!_prefs.AutoConnect || resumeConnection)
+        if (!_prefs.AutoConnect)
             _manualId = _prefs.ManualProfileId;
         _autoConnectPending = resumeConnection || (trayOnly && _prefs.AutoConnect);
 
@@ -101,6 +101,14 @@ public partial class MainWindow : Window, IDisposable
         };
 
         _engine.ProcessExited += () => Dispatcher.InvokeAsync(HandleWinwsExit);
+        _engine.DeliveryTrouble += pid => Dispatcher.InvokeAsync(() =>
+        {
+            if (CanReviewNetwork() && _engine.Id == pid)
+            {
+                _networkLost = true;
+                ScheduleNetworkCheck();
+            }
+        });
 
         _timer = new DispatcherTimer { Interval = RetryInterval };
         _timer.Tick += async (_, _) => await RetryInstallAsync();

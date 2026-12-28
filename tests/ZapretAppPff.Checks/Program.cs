@@ -145,11 +145,19 @@ try
     PortResult discordDown = new("discord.com:443", false, null, "Тайм-аут");
     PortResult gatewayDown = new("gateway.discord.gg:443", false, null, "Нет ответа");
     PortResult control = new("www.youtube.com:443", true, 80, "HTTP 200");
+    const string deliveryError = "windivert send error. win32 code 1234";
+    var watch = new DeliveryWatch();
+    Require(!watch.Observe("ready", 0) && !watch.Observe(deliveryError, 1000) &&
+        !watch.Observe(deliveryError, 12000) && !watch.Observe(deliveryError, 13000) &&
+        watch.Observe(deliveryError, 14000) && !watch.Observe(deliveryError, 15000) &&
+        !watch.Observe(deliveryError, 16000) && !watch.Observe(deliveryError, 17000),
+        "delivery warning needs three recent errors and ignores duplicate bursts");
     var gatewayUp = gatewayDown with { Passed = true, Milliseconds = 75, Status = "HTTP 404" };
     var discordUp = discordDown with { Passed = true, Milliseconds = 80, Status = "HTTP 200" };
     Require(ConnectionPolicy.DiscordUnavailable([discordDown, gatewayDown, control]) &&
         !ConnectionPolicy.DiscordUnavailable([discordDown, gatewayUp, control]) &&
         !ConnectionPolicy.DiscordUnavailable([discordDown, gatewayDown, control with { Passed = false }]) &&
+        !ConnectionPolicy.DiscordUnavailable([discordDown with { Status = "HTTP 503" }, gatewayDown, control]) &&
         !ConnectionPolicy.DiscordUnavailable([discordDown with { Status = "Ошибка DNS" }, gatewayDown, control]),
         "isolated, DNS and general failures are not grounds for a switch");
     var backup = new Dictionary<string, ProfileResult> {
