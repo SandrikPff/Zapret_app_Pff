@@ -59,16 +59,16 @@ function Wait-ForExitEvent {
     throw 'The app did not create its graceful exit event.'
 }
 
-$setup = Join-Path $env:RUNNER_TEMP 'Zapret_app_Pff-1.1.3.exe'
-Invoke-WebRequest -Uri "https://github.com/$repository/releases/download/v1.1.3/Zapret_app_Pff.exe" -OutFile $setup -TimeoutSec 90
-if ((Get-FileHash -LiteralPath $setup).Hash -ne '0454332927cd11f6c8c3e48022d006463a894226aabb7bb3979117aeeb4d50cc') {
+$setup = Join-Path $env:RUNNER_TEMP 'Zapret_app_Pff-1.1.5.exe'
+Invoke-WebRequest -Uri "https://github.com/$repository/releases/download/v1.1.5/Zapret_app_Pff.exe" -OutFile $setup -TimeoutSec 90
+if ((Get-FileHash -LiteralPath $setup).Hash -ne 'eaf0c0555133bde3b2393c194ea90ddad75d270a2e84abaf6b75d5c1544fc8e1') {
     throw 'Unexpected checksum for the previous stable installer.'
 }
 try {
     Invoke-Installer $setup
     $initial = [Diagnostics.FileVersionInfo]::GetVersionInfo($installed).FileVersion
-    if ($initial -ne '1.1.3.0') {
-        throw "Expected to start at 1.1.3.0, installed $initial."
+    if ($initial -ne '1.1.5.0') {
+        throw "Expected to start at 1.1.5.0, installed $initial."
     }
     Write-Host "Started with installed version $initial."
     if ($manual) {

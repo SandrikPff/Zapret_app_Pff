@@ -129,15 +129,45 @@ try
     Require(FlowsealSource.IsNewer("v2.0.0", "1.10.4") && !FlowsealSource.IsNewer("v1.0.6", "1.1.0"),
         "update versions are compared numerically");
 
-    Require(!ConnectionPolicy.CanTestInBackground(strategyActive: true, retryQueued: true,
-        rankingFresh: false, autoConnectPending: true), "a queued retry cannot interrupt a running strategy");
-    Require(!ConnectionPolicy.CanTestInBackground(strategyActive: true, retryQueued: false,
-        rankingFresh: false, autoConnectPending: false), "an expired ranking cannot interrupt a running strategy");
-    Require(ConnectionPolicy.CanTestInBackground(strategyActive: false, retryQueued: true,
-        rankingFresh: true, autoConnectPending: false), "a queued retry runs after the strategy stops");
-    Require(ConnectionPolicy.CanTestInBackground(strategyActive: false, retryQueued: false,
-        rankingFresh: true, autoConnectPending: true), "a disconnected startup can use its saved best strategy");
+    var pinned = JsonSerializer.Deserialize<Preferences>(JsonSerializer.Serialize(defaults with
+        { ManualProfileId = first.Id, AutoConnect = false }))!.Normalize();
+    var manual = ConnectionPolicy.ManualChoice([second, first], pinned.ManualProfileId);
+    Require(manual == first && !pinned.AutoConnect, "manual selection survives reordering and restart");
+    Require(ConnectionPolicy.ManualChoice([second], pinned.ManualProfileId) is null,
+        "an unavailable or renamed manual strategy must fall back to the catalog");
+    Require(!ConnectionPolicy.NeedsStartupTest(true, true, null, null) &&
+        !ConnectionPolicy.NeedsStartupTest(false, false, null, null) &&
+        !ConnectionPolicy.NeedsStartupTest(true, false, manual, null) &&
+        !ConnectionPolicy.NeedsStartupTest(true, false, null, second) &&
+        ConnectionPolicy.NeedsStartupTest(true, false, null, null),
+        "only a disconnected startup with no choice or usable ranking can run an automatic test");
+
+    PortResult discordDown = new("discord.com:443", false, null, "Тайм-аут");
+    PortResult gatewayDown = new("gateway.discord.gg:443", false, null, "Нет ответа");
+    PortResult control = new("www.youtube.com:443", true, 80, "HTTP 200");
+    var gatewayUp = gatewayDown with { Passed = true, Milliseconds = 75, Status = "HTTP 404" };
+    var discordUp = discordDown with { Passed = true, Milliseconds = 80, Status = "HTTP 200" };
+    Require(ConnectionPolicy.DiscordUnavailable([discordDown, gatewayDown, control]) &&
+        !ConnectionPolicy.DiscordUnavailable([discordDown, gatewayUp, control]) &&
+        !ConnectionPolicy.DiscordUnavailable([discordDown, gatewayDown, control with { Passed = false }]) &&
+        !ConnectionPolicy.DiscordUnavailable([discordDown with { Status = "Ошибка DNS" }, gatewayDown, control]),
+        "isolated, DNS and general failures are not grounds for a switch");
+    var backup = new Dictionary<string, ProfileResult> {
+        [first.Id] = new(first.Id, [discordUp, gatewayUp, control]),
+        [second.Id] = new(second.Id, [discordDown, gatewayUp, control]),
+        [third.Id] = new(third.Id, [discordUp, gatewayUp])
+    };
+    Require(ConnectionPolicy.Standby([first, second, third], backup, first.Id) == third &&
+        ConnectionPolicy.Standby([first, second], backup, first.Id) is null,
+        "ignore the active profile and backups without both Discord responses");
+
     var crashTime = DateTimeOffset.UtcNow;
+    Require(ConnectionPolicy.CanSwitch(true, true, false, crashTime, crashTime.AddMinutes(-11)) &&
+        !ConnectionPolicy.CanSwitch(true, true, false, crashTime, crashTime.AddMinutes(-9)) &&
+        !ConnectionPolicy.CanSwitch(true, true, true, crashTime, DateTimeOffset.MinValue) &&
+        !ConnectionPolicy.CanSwitch(false, true, false, crashTime, DateTimeOffset.MinValue) &&
+        !ConnectionPolicy.CanSwitch(true, false, false, crashTime, DateTimeOffset.MinValue),
+        "a manual choice, a disabled preference or the ten minute cooldown prevents a switch");
     Require(ConnectionPolicy.CanRestartAfterExit(crashTime, DateTimeOffset.MinValue) &&
         !ConnectionPolicy.CanRestartAfterExit(crashTime, crashTime.AddSeconds(-10)) &&
         ConnectionPolicy.CanRestartAfterExit(crashTime, crashTime.AddMinutes(-2)),

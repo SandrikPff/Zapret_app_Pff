@@ -7,13 +7,32 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      candidate:
+        description: Test an unpublished Windows build without uploading an installer
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
+  window:
+    if: github.event_name == 'push' || inputs.candidate
+    runs-on: windows-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test real WPF rows, tooltips and connection lifetime
+        run: dotnet run --project tests/Windows.UI -c Release
   build:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.candidate
+    needs: window
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -30,13 +49,14 @@ jobs:
         if: ${{ !contains(github.ref_name, '-test') }}
         run: ./tests/Test-SelfUpdate.ps1 -CandidateInstaller ./dist/Zapret_app_Pff.exe
       - name: Attach installer to existing release
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           gh release upload $env:RELEASE_TAG ./dist/Zapret_app_Pff.exe --repo $env:GITHUB_REPOSITORY
   verify-self-update:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'release' && !github.event.release.prerelease)
+    if: (github.event_name == 'workflow_dispatch' && !inputs.candidate) || (github.event_name == 'release' && !github.event.release.prerelease)
     runs-on: windows-latest
     timeout-minutes: 8
     permissions:

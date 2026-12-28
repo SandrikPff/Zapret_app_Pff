@@ -131,6 +131,7 @@ public sealed record Preferences
     public bool AutoTest { get; init; } = true;
     public bool StartInTray { get; init; } = true;
     public bool AutoConnect { get; init; } = true;
+    public string? ManualProfileId { get; init; }
     public Filters Filters { get; init; } = new();
 
     public Preferences FinishUpdateTest() => !UpdateTestInitialized ? this : this with

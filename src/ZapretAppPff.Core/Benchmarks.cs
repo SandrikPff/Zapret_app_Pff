@@ -55,7 +55,13 @@ public static class Benchmarks
 
     public static int PortCount => Endpoints.Length;
 
-    public static async Task<ProfileResult> RunAsync(Profile profile, CancellationToken token)
+    public static async Task<ProfileResult> RunAsync(Profile profile, CancellationToken token) =>
+        new(profile.Id, await ProbeAsync(Endpoints, token));
+
+    public static Task<PortResult[]> CheckAfterOutageAsync(CancellationToken token) =>
+        ProbeAsync([Endpoints[0], Endpoints[1], Endpoints[4]], token);
+
+    private static async Task<PortResult[]> ProbeAsync(Uri[] targets, CancellationToken token)
     {
         using var handler = new SocketsHttpHandler
         {
@@ -66,8 +72,7 @@ public static class Benchmarks
             MaxResponseHeadersLength = 32
         };
         using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        var ports = await Task.WhenAll(Endpoints.Select(uri => CheckPortAsync(client, uri, token)));
-        return new(profile.Id, ports);
+        return await Task.WhenAll(targets.Select(uri => CheckPortAsync(client, uri, token)));
     }
 
     private static async Task<PortResult> CheckPortAsync(HttpClient client, Uri uri, CancellationToken token)

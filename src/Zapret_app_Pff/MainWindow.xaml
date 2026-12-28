@@ -136,14 +136,14 @@
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="CancelButton" Content="Отмена" Click="CancelClick" Margin="0,0,8,0" Visibility="Collapsed"/>
                         <Button x:Name="FullTestButton" Content="Полный тест" Click="FullTestClick" MinHeight="39" Margin="0,0,8,0"
-                            ToolTip="Проверить все стратегии Flowseal"/>
+                            ToolTipService.ShowOnDisabled="True" ToolTip="Проверить все стратегии Flowseal"/>
                         <Button x:Name="TestButton" Click="TestClick" MinHeight="39"
                             ToolTip="Перепроверить лидеров или расширить тест при ухудшении результатов">
                             <StackPanel Orientation="Horizontal">
                                 <Path VerticalAlignment="Center" Stroke="{DynamicResource AccentTextBrush}" StrokeThickness="1.8"
                                     Data="M 1,7 L 5,7 L 8,1 L 12,13 L 15,7 L 19,7" Margin="0,0,8,0"
                                     StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                                <TextBlock Text="Тест лучшего"/>
+                                <TextBlock x:Name="TestLabel" Text="Тест лучшего"/>
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -196,11 +196,26 @@
                             <ItemsControl x:Name="ProfileRows">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Margin="0,0,0,3" Padding="8,3,8,3" CornerRadius="8" BorderThickness="1">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
+                                        <Button Margin="0,0,0,3" Padding="8,3" BorderThickness="1"
+                                                Click="ConnectRowClick" IsEnabled="{Binding CanConnect}"
+                                                AutomationProperties.Name="{Binding Action}" ToolTip="{Binding Action}"
+                                                HorizontalContentAlignment="Stretch">
+                                            <Button.Style>
+                                                <Style TargetType="Button">
+                                                    <Setter Property="Cursor" Value="Hand"/>
                                                     <Setter Property="BorderBrush" Value="Transparent"/>
                                                     <Setter Property="Background" Value="Transparent"/>
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border Padding="{TemplateBinding Padding}" CornerRadius="8"
+                                                                    Background="{TemplateBinding Background}" BorderThickness="1"
+                                                                    BorderBrush="{TemplateBinding BorderBrush}">
+                                                                    <ContentPresenter HorizontalAlignment="Stretch"/>
+                                                                </Border>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
                                                     <Style.Triggers>
                                                         <Trigger Property="IsMouseOver" Value="True">
                                                             <Setter Property="Background" Value="{DynamicResource HoverBrush}"/>
@@ -211,9 +226,18 @@
                                                         <DataTrigger Binding="{Binding IsActive}" Value="True">
                                                             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                                                         </DataTrigger>
+                                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentTextBrush}"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter Property="Opacity" Value=".75"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsEnabled" Value="False">
+                                                            <Setter Property="Cursor" Value="Arrow"/>
+                                                        </Trigger>
                                                     </Style.Triggers>
                                                 </Style>
-                                            </Border.Style>
+                                            </Button.Style>
                                             <Grid MinHeight="35">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="36"/><ColumnDefinition Width="*"/>
@@ -227,16 +251,24 @@
                                                         TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0,0,0"/>
                                                 </Grid>
                                                 <TextBlock Grid.Column="2" Text="{Binding Ports}" ToolTip="{Binding Detail}" ToolTipService.ShowDuration="18000"
+                                                    ToolTipService.ShowOnDisabled="True"
                                                     Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
                                                 <TextBlock Grid.Column="3" Text="{Binding Latency}" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
-                                                <Button Grid.Column="4" Style="{StaticResource IconButton}" Click="ConnectRowClick"
-                                                    IsEnabled="{Binding CanConnect}" Tag="{Binding Profile}" ToolTip="{Binding Action}"
-                                                    AutomationProperties.Name="{Binding Action}">
-                                                    <Path Data="M 0,5 H 10 M 6,1 L 10,5 L 6,9" Stroke="{DynamicResource AccentTextBrush}"
-                                                        StrokeThickness="1.5" StrokeEndLineCap="Round" StrokeStartLineCap="Round" StrokeLineJoin="Round"/>
-                                                </Button>
+                                                <Path Grid.Column="4" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                    Data="M 0,5 H 10 M 6,1 L 10,5 L 6,9" Stroke="{DynamicResource AccentTextBrush}"
+                                                    StrokeThickness="1.5" StrokeEndLineCap="Round" StrokeStartLineCap="Round" StrokeLineJoin="Round">
+                                                    <Path.Style>
+                                                        <Style TargetType="Path">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding CanConnect}" Value="False">
+                                                                    <Setter Property="Opacity" Value=".35"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Path.Style>
+                                                </Path>
                                             </Grid>
-                                        </Border>
+                                        </Button>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -340,8 +372,8 @@
                                 <TextBlock Text="При запуске" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,11"/>
                                 <DockPanel Margin="0,0,0,10" LastChildFill="True">
                                     <CheckBox x:Name="AutoTestChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
-                                        AutomationProperties.Name="Автоматически проверять стратегии"/>
-                                    <TextBlock Text="Проверять стратегии автоматически" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                        AutomationProperties.Name="Проверять стратегии при запуске"/>
+                                    <TextBlock Text="Проверять стратегии при запуске, если нет рейтинга" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
                                 </DockPanel>
                                 <DockPanel Margin="0,0,0,10" LastChildFill="True">
                                     <CheckBox x:Name="TrayChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
@@ -353,7 +385,7 @@
                                         AutomationProperties.Name="Автоподключение к лучшей стратегии"/>
                                     <StackPanel Margin="0,0,12,0">
                                         <TextBlock Text="Автоподключение к лучшей стратегии"/>
-                                        <TextBlock Text="Включает также запуск в трее." Style="{StaticResource MutedText}" FontSize="12" Margin="0,3,0,0"/>
+                                        <TextBlock Text="Включает запуск в трее. При выключенной опции сохраняется ручной выбор." Style="{StaticResource MutedText}" FontSize="12" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </DockPanel>
                             </StackPanel>
@@ -393,10 +425,10 @@
                                 <TextBlock Text="Восстановление связи" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,12"/>
                                 <DockPanel>
                                     <CheckBox x:Name="RecoverChoice" DockPanel.Dock="Right" Style="{StaticResource Switch}" Click="StartupChanged"
-                                        AutomationProperties.Name="Перезапускать Winws после сбоя"/>
+                                        AutomationProperties.Name="Восстанавливать подключение после сбоя"/>
                                     <StackPanel Margin="0,0,12,0">
-                                        <TextBlock Text="Перезапускать Winws после сбоя" TextWrapping="Wrap"/>
-                                        <TextBlock Text="Если процесс завершился, приложение повторно запускает ту же стратегию."
+                                        <TextBlock Text="Восстанавливать подключение после сбоя" TextWrapping="Wrap"/>
+                                        <TextBlock Text="При остановке Winws перезапускается та же стратегия. После сбоя сети запасная стратегия доступна только в автоматическом режиме."
                                             TextWrapping="Wrap" Style="{StaticResource MutedText}" FontSize="12" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </DockPanel>
