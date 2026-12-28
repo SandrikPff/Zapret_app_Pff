@@ -5,10 +5,18 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
+    <StartupObject>ZapretAppPff.WindowChecks</StartupObject>
+    <AppSource>../../src/Zapret_app_Pff</AppSource>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/Zapret_app_Pff/Zapret_app_Pff.csproj" />
+    <!-- Compile the production XAML in its own assembly with an isolated startup routine. -->
+    <ApplicationDefinition Include="$(AppSource)/App.xaml" Link="App.xaml" />
+    <Page Include="$(AppSource)/MainWindow.xaml;$(AppSource)/UpdateNotice.xaml" Link="%(Filename)%(Extension)" />
+    <Compile Include="$(AppSource)/*.cs" Exclude="$(AppSource)/App.xaml.cs" Link="%(Filename)%(Extension)" />
+    <ProjectReference Include="../../src/ZapretAppPff.Core/ZapretAppPff.Core.csproj" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.15" />
     <Resource Include="../../src/Zapret_app_Pff/Assets/Pilot.ico" Link="Assets/Pilot.ico" />
   </ItemGroup>
 </Project>

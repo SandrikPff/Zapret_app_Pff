@@ -1,16 +1,14 @@
-using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
-using ZapretAppPff;
-using ZapretAppPff.Core;
+namespace ZapretAppPff;
 
 // Run only on a fresh, disposable GitHub Windows runner. Exercise real XAML and the
 // actual process lifecycle, using this test exe as an inert substitute for Winws.
-internal sealed class WindowChecks : App
+internal static class WindowChecks
 {
     [STAThread]
     public static int Main(string[] args)
@@ -23,11 +21,15 @@ internal sealed class WindowChecks : App
 
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" || Directory.Exists(WindowsTools.Home))
             throw new InvalidOperationException("Run the window checks on a clean Windows CI machine.");
-        var app = new WindowChecks();
+        var app = new App();
         app.InitializeComponent();
         return app.Run();
     }
 
+}
+
+public partial class App : Application
+{
     protected override async void OnStartup(StartupEventArgs e)
     {
         try
